@@ -59,4 +59,12 @@ ViewInfo ViewInfo::ReflectionFace( bool lensflares )
 	view.lightView = nullptr;
 	return view;
 }
+
+ViewInfo ViewInfo::Portal()
+{
+	ViewInfo view;
+	view.sceneObjects = true;
+	view.portalOpaqueOnly = true;
+	return view;
+}
 }

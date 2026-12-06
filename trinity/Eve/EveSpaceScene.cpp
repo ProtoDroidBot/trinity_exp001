@@ -1,6 +1,7 @@
 // Copyright © 2023 CCP ehf.
 
 #include "StdAfx.h"
+#include "EveFixedPortalComposite.h"
 #include "EveSpaceScene.h"
 #include "IEveShadowCaster.h"
 #include "IEveUnboundedRenderable.h"
@@ -500,6 +501,8 @@ void EveSpaceScene::SetCamera( const EveSceneView::Camera& camera )
 	m_upscalingAmount = camera.upscalingAmount;
 	m_mipLodBias = camera.mipLodBias;
 	Tr2Renderer::SetProjectionTransform( m_jitteredProjection );
+	if( camera.clippedProjection )
+		Tr2Renderer::SetClippedProjectionTransform( *camera.clippedProjection, camera.projection );
 
 	m_updateContext.SetFrustum( camera.frustum );
 	m_updateContext.SetHighDetailThreshold( g_eveSpaceSceneHighDetailThreshold / camera.upscalingAmount );
@@ -1418,14 +1421,15 @@ void EveSpaceScene::BeginView( const EveSceneView::ViewInfo& view, Tr2RenderCont
 	GatherBatches( view, renderContext );
 
 	// reflection views use the reflection shadow map, which is not raytraced
-	if( !view.IsReflection() && m_shadowQuality == ShadowQuality::SHADOW_RAYTRACED && m_enableShadows )
+	if( !view.IsReflection() && !view.portalOpaqueOnly && m_shadowQuality == ShadowQuality::SHADOW_RAYTRACED && m_enableShadows )
 	{
 		PrepareRaytracedShadows( view.lightView, renderContext );
 	}
 
 	UpdateVariableStore();
 
-	PrepareLensflares();
+	if( !view.portalOpaqueOnly )
+		PrepareLensflares();
 
 	PopulatePerFramePSData( m_perFramePS, renderContext );
 	PopulatePerFrameVSData( m_perFrameVS, renderContext );
@@ -1559,6 +1563,22 @@ void EveSpaceScene::GatherBatches( const EveSceneView::ViewInfo& view, Tr2Render
 		} );
 	}
 
+	if( view.portalOpaqueOnly )
+	{
+		// Collect opaque world geometry. Camera attachments, impostor updates,
+		// foreground particles and sky rendering belong to the main camera.
+		for( auto& obj : m_objects )
+		{
+			obj->GetRenderables( renderables, nullptr );
+		}
+		GetOpaqueBatchesFromRenderables( renderables, m_primaryBatches );
+		GetDepthBatchesFromRenderables( renderables, m_primaryBatches );
+		m_instancedMeshManager->GetBatches( m_updateContext.GetFrustum(), m_updateContext.GetInvLodFactor(),
+			{ { TRIBATCHTYPE_OPAQUE, *m_primaryBatches[TRIBATCHTYPE_OPAQUE] }, { TRIBATCHTYPE_DECAL, *m_primaryBatches[TRIBATCHTYPE_DECAL] },
+			  { TRIBATCHTYPE_DEPTH, *m_primaryBatches[TRIBATCHTYPE_DEPTH] } }, view.reason );
+		FinalizeBatches( m_primaryBatches );
+		return;
+	}
 	if( view.sceneObjects )
 	{
 		GatherSceneObjectRenderables( allObjects, renderables, renderContext );
@@ -2202,7 +2222,7 @@ void EveSpaceScene::RenderDepthPass( const Tr2TextureAL& depthMap, const Tr2Text
 
 		// Planet z areas need special treatment
 		std::vector<ITr2Renderable*> visible;
-		for( auto it = m_planets.begin(); it != m_planets.end(); ++it )
+		for( auto it = m_planets.begin(); !view.portalOpaqueOnly && it != m_planets.end(); ++it )
 		{
 			EvePlanet* obj = *it;
 			obj->GetZOnlyRenderables( visible );
@@ -2242,7 +2262,7 @@ void EveSpaceScene::RenderDepthPass( const Tr2TextureAL& depthMap, const Tr2Text
 
 	renderContext.m_esm.EndManagedRendering();
 
-	if( m_volumetricsRenderer )
+	if( !view.portalOpaqueOnly && m_volumetricsRenderer )
 	{
 		EvePlanet* sun = nullptr;
 		for( EvePlanet* planet : m_planets )
@@ -2640,7 +2660,7 @@ bool EveSpaceScene::RenderMainPass(
 	const Tr2TextureAL& opaqueColorMap,
 	Tr2GpuResourcePool& gpuResourcePool,
 	const EveSceneView::ViewInfo& view,
-	Tr2RenderContext& renderContext )
+	Tr2RenderContext& renderContext, const EveSceneView::Aperture* aperture )
 {
 	TRINITY_STATS_ZONE( __FUNCTION__ );
 
@@ -2677,12 +2697,28 @@ bool EveSpaceScene::RenderMainPass(
 			}
 			else
 			{
-				renderContext.RenderPassHint( { Tr2LoadAction::LOAD, Tr2StoreAction::STORE }, { Tr2LoadAction::LOAD, Tr2StoreAction::DONT_CARE } );
+				renderContext.RenderPassHint( { Tr2LoadAction::LOAD, Tr2StoreAction::STORE }, { Tr2LoadAction::LOAD, aperture ? Tr2StoreAction::STORE : Tr2StoreAction::DONT_CARE } );
 				RenderOpaqueBatches( m_primaryBatches, renderContext );
 			}
 		}
 	}
 
+	if( view.portalOpaqueOnly )
+	{
+		renderContext.SetReadOnlyDepth( false );
+		renderContext.m_esm.EndManagedRendering();
+		return false;
+	}
+	if( aperture )
+	{
+		// The entry disk must compete with local opaque depth and must write its
+		// own plane depth before transparent geometry and the opaque snapshot.
+		renderContext.SetReadOnlyDepth( false );
+		renderContext.RenderPassHint( { Tr2LoadAction::LOAD, Tr2StoreAction::STORE }, { Tr2LoadAction::LOAD, Tr2StoreAction::STORE } );
+		DrawEveFixedPortalAperture( renderContext, aperture->effect, *aperture->color, aperture->center, aperture->radius,
+			Tr2Renderer::GetViewTransform() * Tr2Renderer::GetReversedDepthProjectionTransform() );
+		renderContext.SetReadOnlyDepth( true );
+	}
 	if( opaqueColorMap.IsValid() )
 	{
 		renderContext.RenderPassHint( { Tr2LoadAction::DONT_CARE, Tr2StoreAction::STORE }, {} );
@@ -2784,6 +2820,13 @@ void EveSpaceScene::EndView( const EveSceneView::ViewInfo& view, Tr2RenderContex
 
 	renderContext.AddGpuMarker( __FUNCTION__ );
 
+	if( view.portalOpaqueOnly )
+	{
+		// This view did not submit quads, lensflares or temporal state.
+		ClearBatches( m_primaryBatches );
+		ClearVariableStore();
+		return;
+	}
 	Tr2QuadRenderer::Instance()->DoneRendering( renderContext );
 
 	renderContext.m_esm.BeginManagedRendering( view.cullMode );

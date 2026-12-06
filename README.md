@@ -6,6 +6,8 @@ exposure layer through Blue. It is one of the [Carbon Engine components](https:/
 
 ## 🛠️ Building
 
+The [one-hop fixed portal guide](doc/fixed-portal.md) shows how to connect the space renderer to a Destiny ballpark and reproduce the DX11 crossing test.
+
 ### Prerequisites
 
 - Git, with SSH access to GitHub. The two submodules clone over HTTPS, but the `carbon-*` packages that vcpkg

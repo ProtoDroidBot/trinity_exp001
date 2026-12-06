@@ -1,6 +1,7 @@
 // Copyright © 2023 CCP ehf.
 
 #include "StdAfx.h"
+#include "Utilities/PerspectiveDepth.h"
 #include "Tr2Renderer.h"
 #include "Shader/Tr2Effect.h"
 #include "Shader/Tr2Shader.h"
@@ -472,6 +473,14 @@ const PROJECTION_TYPE Tr2Renderer::GetCurrentProjectionType()
 	return s_currentProjectionType;
 }
 
+void Tr2Renderer::SetClippedProjectionTransform( const Matrix& clipped, const Matrix& lens )
+{
+	SetProjectionTransform( clipped );
+	// Scalar near/far and FOV describe the original lens. An oblique clipping
+	// plane has no single near distance across the image.
+	UpdateProjectionParameters( lens );
+}
+
 const Matrix& Tr2Renderer::GetProjectionTransform()
 {
 	return s_projectionTransform;
@@ -480,6 +489,10 @@ const Matrix& Tr2Renderer::GetProjectionTransform()
 Matrix Tr2Renderer::GetReversedDepthProjectionTransform()
 {
 	Matrix proj = s_projectionTransform;
+	// Perspective depth reversal is Z' = W - Z. Oblique near planes also
+	// carry X/Y terms; ordinary perspective matrices have zeros here.
+	if( proj._34 == -1.f && proj._44 == 0.f )
+		return Tr2Projection::ReversePerspectiveDepth( proj );
 	proj._33 = -proj._33 - 1.f;
 	proj._43 = -proj._43;
 	return proj;
@@ -1040,8 +1053,19 @@ float Tr2Renderer::GetAnimationTimeElapsed( float startTime )
 	return gTriDev->GetAnimationTimeElapsed( startTime );
 }
 
+namespace
+{
+uint64_t s_renderFrameSequence = 0;
+}
+
+uint64_t Tr2Renderer::GetRenderFrameSequence()
+{
+	return s_renderFrameSequence;
+}
+
 void Tr2Renderer::BeginFrame()
 {
+	++s_renderFrameSequence;
 	Vector4 timeDataOld( 0, 0, 0, 0 );
 	s_renderTimeVar.GetValue( timeDataOld );
 

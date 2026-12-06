@@ -839,6 +839,10 @@ set(_SOURCES
     Eve/EveRootTransform.cpp
     Eve/EveRootTransform.h
     Eve/EveRootTransform_Blue.cpp
+    Eve/EveFixedPortalComposite.cpp
+    Eve/EveFixedPortalComposite.h
+    Eve/EveFixedPortalDisk.h
+    Eve/EveFixedPortalCamera.h
     Eve/EveSceneView.cpp
     Eve/EveSceneView.h
     Eve/EveSpaceScene.cpp
@@ -1444,6 +1448,7 @@ set(_SOURCES
     Utilities/Tr2MaterialBoundsAdjustment.cpp
     Utilities/Tr2MaterialBoundsAdjustment.h
     Utilities/Vector3d.h
+    Utilities/PerspectiveDepth.h
     Utilities/Vector4d.h
     Wod/WodBakingScene.cpp
     Wod/WodBakingScene.h
@@ -2126,6 +2131,7 @@ endif()
 
 # Targets are now handled via vcpkg features.
 if (NOT INSTALL_TO_MONOLITH)
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../python/fixed_portal_bridge.py DESTINATION bin/python)
     # # Install rule for available public headers
     install(FILES ${PUBLIC_HEADER_FILES} DESTINATION include)
 

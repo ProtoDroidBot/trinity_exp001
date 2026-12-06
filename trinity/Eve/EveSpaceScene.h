@@ -141,7 +141,7 @@ public:
 		const Tr2TextureAL& opaqueColorMap,
 		Tr2GpuResourcePool& gpuResourcePool,
 		const EveSceneView::ViewInfo& view,
-		Tr2RenderContext& renderContext );
+		Tr2RenderContext& renderContext, const EveSceneView::Aperture* aperture = nullptr );
 	void RunLensflareOcclusionQueries( const Tr2TextureAL& depthMap, Tr2RenderContext& renderContext );
 	void RenderDepthPass( const Tr2TextureAL& depthMap, const Tr2TextureAL& normalMap, const Tr2TextureAL& customStencil, const EveSceneView::ViewInfo& view, Tr2RenderContext& renderContext, const BlueSharedString& techniqueName = BlueSharedString( "Depth" ) );
 

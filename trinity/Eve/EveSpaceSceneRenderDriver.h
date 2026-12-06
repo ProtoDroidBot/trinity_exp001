@@ -84,6 +84,8 @@ public:
 
 	EveSpaceScene* GetScene() const;
 	void SetScene( EveSpaceScene* scene );
+	bool ConfigureFixedPortalPair( double ax, double ay, double az, double bx, double by, double bz, double radius );
+	void ClearFixedPortalPair();
 
 	EXPOSE_TO_BLUE();
 
@@ -131,6 +133,7 @@ private:
 		EveSceneView::Camera camera;
 		EveSceneView::ViewInfo scene;
 		Features features;
+		const EveSceneView::Aperture* aperture = nullptr;
 	};
 
 	// Targets rendered by RenderView
@@ -153,7 +156,8 @@ private:
 
 	ViewTargets RenderView( const RenderInfo& view, const Tr2TextureAL& colorTarget, const Span<TempOutput>& outputs, ViewTimers& timers, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext, const uint32_t colorTargetSlice = 0 );
 	ReflectionFaces PrepareReflectionFaces( Tr2RenderContext& renderContext );
-	void SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, Tr2RenderContext& renderContext );
+	void SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, RenderInfo* portal, Tr2RenderContext& renderContext );
+	std::optional<RenderInfo> PreparePortal( const EveSceneView::Camera& camera, EveSceneView::Aperture& aperture );
 	void RenderReflectionFaces( const ReflectionFaces& faces, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext );
 	void SetupUpscaling( const TextureSize2D& displaySize );
 	void PropagateSettings();
@@ -199,6 +203,18 @@ private:
 	Settings m_settings;
 
 	Tr2EffectPtr m_distortionEffect;
+	Tr2EffectPtr m_portalEffect;
+	Vector3d m_portalEnds[2];
+	double m_portalRadius = 0.0;
+	struct PortalCapture
+	{
+		Tr2GpuResourcePool::Texture color;
+		Matrix view, clippedProjection;
+		TextureSize2D size;
+		Be::Time simTime;
+	};
+	std::optional<PortalCapture> m_portalCapture;
+	std::optional<uint64_t> m_portalCaptureFrame;
 
 	PITr2SceneVector m_toolsScenes;
 
@@ -233,6 +249,7 @@ private:
 
 		// one set of timers for the main rendering view, and one set of timers for each reflection cube face
 		ViewTimers mainView;
+		ViewTimers portalView;
 		std::array<ViewTimers, 6> reflectionTimers;
 	};
 	FrameTimers m_timers;

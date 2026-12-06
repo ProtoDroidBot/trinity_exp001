@@ -6,6 +6,9 @@
 #include "ITr2Renderable.h"
 #include "Tr2GpuResourcePool.h"
 #include "Tr2LightManager.h"
+#include <optional>
+
+class Tr2Effect;
 
 namespace EveSceneView
 {
@@ -21,6 +24,9 @@ struct Camera
 	float upscalingAmount = 1.0f;
 	// derived from the view, the jittered projection and renderSize, never from the bound viewport
 	TriFrustum frustum;
+	// The linked view keeps the ordinary scalar lens parameters for LOD and
+	// uses this projection for its frustum planes and GPU clipping.
+	std::optional<Matrix> clippedProjection;
 
 	Camera( const Matrix& view, const Matrix& projection, const TextureSize2D& renderSize, const Matrix& jitterMatrix = IdentityMatrix(), float mipLodBias = 0.0f, float upscalingAmount = 1.0f );
 };
@@ -43,6 +49,7 @@ struct ViewInfo
 	bool subsurfaceScattering = false;
 	bool gpuParticles = false;
 	bool lensflares = false;
+	bool portalOpaqueOnly = false;
 	// The view's lights in the Tr2LightManager, set by the render driver once the light
 	// manager has the frame's views. Without it the view has no dynamic lights.
 	Tr2LightManager::View* lightView = nullptr;
@@ -56,5 +63,15 @@ struct ViewInfo
 
 	static ViewInfo Main( bool distortion );
 	static ViewInfo ReflectionFace( bool lensflares );
+	static ViewInfo Portal();
+};
+
+// Valid only during the main color pass. The render driver holds the GPU lease.
+struct Aperture
+{
+	const Tr2TextureAL* color = nullptr;
+	Tr2Effect* effect = nullptr;
+	Vector3 center;
+	float radius = 0.f;
 };
 }

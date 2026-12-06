@@ -128,6 +128,8 @@ public:
 
 	static void BeginFrame();
 	static void EndFrame();
+	// Sequence of actual render submissions, including manual windowless Render().
+	static uint64_t GetRenderFrameSequence();
 	static unsigned long long GetCurrentFrameCounter();
 
 	static HRESULT BeginRenderContext();
@@ -155,6 +157,7 @@ public:
 	// Explicitly sets a projection transform. Note that field-of-view, aspect ratio and front/back planes are
 	// extracted from this - use only for special purpose projection, such as in picking.
 	static void SetProjectionTransform( const Matrix& proj, const Matrix& viewportAdjustment = IdentityMatrix() );
+	static void SetClippedProjectionTransform( const Matrix& clipped, const Matrix& lens );
 
 	static const Matrix& GetProjectionTransform();
 	static Matrix GetReversedDepthProjectionTransform();
