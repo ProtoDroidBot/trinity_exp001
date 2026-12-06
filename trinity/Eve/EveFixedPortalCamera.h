@@ -64,5 +64,45 @@ inline bool BuildCamera( const Matrix& mainView, const Matrix& projection, const
 	return std::isfinite( clippedProjection._43 );
 }
 
+// The eye can approach any point on the shell. Omit the near plane so
+// geometry between the eye and the lens is still visible during handoff.
+inline bool SphereVisible( const Vector3& center, float r, const Matrix& vp )
+{
+	const Vector4 c = Transform( Vector4( center, 1.f ), vp );
+	auto reaches = [r]( float d, float x, float y, float z ) {
+		return d >= -r * std::sqrt( x*x + y*y + z*z );
+	};
+	for( float sign : { -1.f, 1.f } )
+	{
+		if( !reaches( c.w + sign*c.x, vp._14 + sign*vp._11, vp._24 + sign*vp._21, vp._34 + sign*vp._31 ) ||
+		    !reaches( c.w + sign*c.y, vp._14 + sign*vp._12, vp._24 + sign*vp._22, vp._34 + sign*vp._32 ) )
+			return false;
+	}
+	return reaches( c.w - c.z, vp._14 - vp._13, vp._24 - vp._23, vp._34 - vp._33 );
+}
+
+// Right handed, in +X,-X,+Y,-Y,+Z,-Z order. Construct the orthogonal
+// basis at zero so adding a unit direction to a distant exit loses no bits.
+inline Matrix FaceView( const Vector3& exit, unsigned face )
+{
+	static const Vector3 axes[] = { { 1,0,0 }, { -1,0,0 }, { 0,1,0 }, { 0,-1,0 }, { 0,0,1 }, { 0,0,-1 } };
+	const Vector3 up = face == 2 ? Vector3( 0,0,-1 ) : face == 3 ? Vector3( 0,0,1 ) : Vector3( 0,1,0 );
+	return TranslationMatrix( -exit.x, -exit.y, -exit.z ) * LookAtMatrix( Vector3( 0,0,0 ), axes[face], up );
+}
+
+inline Matrix FaceLens( const Matrix& mainLens, float radius )
+{
+	// A 90-degree face corner reaches the shell at R/sqrt(3). Keep the
+	// original far distance, including the infinite-far case.
+	Matrix lens = mainLens;
+	lens._11 = lens._22 = 1.f;
+	lens._31 = lens._32 = 0.f;
+	const float nearZ = radius * 0.577350269f;
+	const float invFar = ( mainLens._33 + 1.f ) / mainLens._43;
+	lens._33 = -1.f / ( 1.f - nearZ * invFar );
+	lens._43 = nearZ * lens._33;
+	return lens;
+}
+
 using Tr2Projection::ReversePerspectiveDepth;
 }

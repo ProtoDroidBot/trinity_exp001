@@ -506,6 +506,16 @@ bool EveSpaceSceneRenderDriver::ConfigureFixedPortalPair( double ax, double ay, 
 	m_portalEnds[0] = Vector3d( ax, ay, az );
 	m_portalEnds[1] = Vector3d( bx, by, bz );
 	m_portalRadius = radius;
+	m_sphericalPortal = false;
+	return true;
+}
+
+bool EveSpaceSceneRenderDriver::ConfigureSphericalPortalPair( double ax, double ay, double az, double bx, double by, double bz, double radius )
+{
+	if( !( std::hypot( ( bx-ax ) * 0.5, ( by-ay ) * 0.5, ( bz-az ) * 0.5 ) > radius ) ||
+	    !ConfigureFixedPortalPair( ax, ay, az, bx, by, bz, radius ) )
+		return false;
+	m_sphericalPortal = true;
 	return true;
 }
 
@@ -536,17 +546,32 @@ std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::
 	}
 	const Vector3d eye( Inverse( camera.view ).GetTranslation() );
 	const Matrix viewProjection = camera.view * camera.projection;
-	// The single destination target belongs to the nearer front-facing visible disk.
+	// Spend the one-hop capture budget on the nearest eligible opening.
 	const unsigned first = LengthSq( ends[0] - eye ) <= LengthSq( ends[1] - eye ) ? 0 : 1;
 	for( unsigned i : { first, 1u - first } )
 	{
 		const Vector3 center( float( ends[i].x ), float( ends[i].y ), float( ends[i].z ) );
 		const float radius = float( m_portalRadius );
-		if( !std::isfinite( center.x ) || !std::isfinite( center.y ) || !std::isfinite( center.z ) ||
-		    !( eye.z > ends[i].z ) || !EveFixedPortal::DiskMayIntersectFrustum( center, radius, viewProjection ) )
+		if( !std::isfinite( center.x ) || !std::isfinite( center.y ) || !std::isfinite( center.z ) )
 			continue;
 		Matrix view, projection;
-		if( !EveFixedPortal::BuildCamera( camera.view, camera.projection, ends[i], ends[1-i], view, projection ) )
+		if( m_sphericalPortal )
+		{
+			const auto& lensMatrix = camera.projection;
+			if( lensMatrix._34 != -1.f || lensMatrix._44 != 0.f || !( lensMatrix._43 < 0.f ) ||
+			    LengthSq( ends[i] - eye ) <= m_portalRadius * m_portalRadius ||
+			    !EveFixedPortal::SphereVisible( center, radius, viewProjection ) )
+				continue;
+			const auto& exit = ends[1-i];
+			aperture.exitCenter = Vector3( float( exit.x ), float( exit.y ), float( exit.z ) );
+			aperture.spherical = true;
+			view = EveFixedPortal::FaceView( aperture.exitCenter, 0 );
+			projection = EveFixedPortal::FaceLens( lensMatrix, radius );
+			if( !std::isfinite( projection._43 ) || !( projection._43 < 0.f ) )
+				return {};
+		}
+		else if( !( eye.z > ends[i].z ) || !EveFixedPortal::DiskMayIntersectFrustum( center, radius, viewProjection ) ||
+		         !EveFixedPortal::BuildCamera( camera.view, camera.projection, ends[i], ends[1-i], view, projection ) )
 			continue;
 		if( !m_portalEffect )
 		{
@@ -558,7 +583,9 @@ std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::
 		aperture.center = center;
 		aperture.radius = radius;
 		aperture.effect = m_portalEffect;
-		RenderInfo result{ EveSceneView::Camera( view, camera.projection, camera.renderSize ), EveSceneView::ViewInfo::Portal(), {} };
+		const uint32_t side = std::min( 512u, camera.renderSize.height );
+		const auto size = m_sphericalPortal ? TextureSize2D{ side, side } : camera.renderSize;
+		RenderInfo result{ EveSceneView::Camera( view, m_sphericalPortal ? projection : camera.projection, size ), EveSceneView::ViewInfo::Portal(), {} };
 		result.camera.clippedProjection = projection;
 		// Preserve the physical lens parameters for LOD, but cull objects and
 		// lights against the real exit plane, including surfaces inside the
@@ -643,7 +670,23 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 
 		UpdateSceneFrame( mainView.camera, realTime, simTime, rootTimer, renderContext );
 		EveSceneView::Aperture aperture{};
-		auto portal = PreparePortal( mainView.camera, aperture );
+		std::vector<RenderInfo> portals;
+		if( auto first = PreparePortal( mainView.camera, aperture ) )
+		{
+			const Matrix lens = first->camera.projection;
+			const auto size = first->camera.renderSize;
+			portals.push_back( std::move( *first ) );
+			if( aperture.spherical )
+			{
+				for( unsigned face = 1; face < 6; ++face )
+				{
+					auto view = EveFixedPortal::FaceView( aperture.exitCenter, face );
+					RenderInfo info{ EveSceneView::Camera( view, lens, size ), EveSceneView::ViewInfo::Portal(), {} };
+					info.camera.clippedProjection = lens;
+					portals.push_back( std::move( info ) );
+				}
+			}
+		}
 		ReflectionFaces reflectionFaces;
 		{
 			TimeSection beginFrameSection( m_timers.beginFrame, "BeginFrame", rootTimer, renderContext );
@@ -652,7 +695,7 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 			reflectionFaces = PrepareReflectionFaces( renderContext );
 
 			// the lights are gathered once, for all views
-			SetLightViews( mainView, reflectionFaces, portal ? &*portal : nullptr, renderContext );
+			SetLightViews( mainView, reflectionFaces, portals, renderContext );
 			m_scene->GatherDynamicLights( renderContext );
 		}
 		{
@@ -661,17 +704,24 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 			RenderReflectionFaces( reflectionFaces, realTime, simTime, m_timers.reflections, renderContext );
 		}
 		// The pooled target is returned after the aperture draw in this invocation.
-		Tr2GpuResourcePool::Texture portalColor;
-		if( portal )
+		Tr2GpuResourcePool::Texture colors[6];
+		if( !portals.empty() )
 		{
-			portalColor = m_gpuResourcePool.GetTempTexture( "fixedPortalColor", renderSize, m_internalPixelFormat, Tr2GpuUsage::RENDER_TARGET | Tr2GpuUsage::SHADER_RESOURCE );
-			if( portalColor.IsValid() )
+			TimeSection section( m_timers.portalView.total, "FixedPortalView", rootTimer, renderContext );
+			for( size_t face = 0; face < portals.size(); ++face )
 			{
-				TimeSection section( m_timers.portalView.total, "FixedPortalView", rootTimer, renderContext );
-				RenderView( *portal, portalColor, {}, m_timers.portalView, realTime, simTime, m_timers.portalView.total, renderContext );
+				auto& color = colors[face];
+				color = m_gpuResourcePool.GetTempTexture( "fixedPortalColor", portals[face].camera.renderSize, m_internalPixelFormat, Tr2GpuUsage::RENDER_TARGET | Tr2GpuUsage::SHADER_RESOURCE );
+				if( !color.IsValid() )
+					break;
+				RenderView( portals[face], color, {}, m_timers.portalView, realTime, simTime, m_timers.portalView.total, renderContext );
 				renderContext.m_esm.SetRenderTarget( 0, {} );
-				aperture.color = &portalColor.Get();
-				mainView.aperture = &aperture;
+				aperture.faces[face] = &color.Get();
+				if( face + 1 == portals.size() )
+				{
+					aperture.color = aperture.faces[0];
+					mainView.aperture = &aperture;
+				}
 			}
 		}
 		{
@@ -962,7 +1012,7 @@ EveSpaceSceneRenderDriver::ReflectionFaces EveSpaceSceneRenderDriver::PrepareRef
 //   Give the main view and every reflection face a view in the light manager. Without a
 //   light manager the views keep no lightView, so they render without dynamic lights.
 // --------------------------------------------------------------------------------------
-void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, RenderInfo* portal, Tr2RenderContext& renderContext )
+void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, std::vector<RenderInfo>& portals, Tr2RenderContext& renderContext )
 {
 	auto lightManager = Tr2LightManager::GetInstance();
 	if( !lightManager )
@@ -976,8 +1026,8 @@ void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionF
 	{
 		frustums.push_back( faceView.camera.frustum );
 	}
-	if( portal )
-		frustums.push_back( portal->camera.frustum );
+	for( auto& portal : portals )
+		frustums.push_back( portal.camera.frustum );
 
 	// the light manager returns the views in the order of frustums
 	const std::vector<Tr2LightManager::View*> lightViews = lightManager->SetViews( frustums, renderContext );
@@ -987,8 +1037,8 @@ void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionF
 	{
 		faceView.scene.lightView = *lightView++;
 	}
-	if( portal )
-		portal->scene.lightView = *lightView;
+	for( auto& portal : portals )
+		portal.scene.lightView = *lightView++;
 }
 
 void EveSpaceSceneRenderDriver::RenderReflectionFaces( const ReflectionFaces& faces, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext )

@@ -72,6 +72,20 @@ class TestFixedPortalBridge(unittest.TestCase):
         self.refresh()
         self.assertIsNone(self.driver.geometry)
 
+    def test_authoritative_sphere_never_uses_the_disk_draw(self):
+        snapshot = (23, (10., 0., 0.), (100., 0., 60.), 4.)
+        park = SimpleNamespace(GetSphericalPortalPair=lambda: snapshot, GetFixedPortalPair=lambda: None)
+        self.driver.scene.ballpark = park
+        calls = []
+        self.driver.ConfigureSphericalPortalPair = lambda *args: calls.append(args) or True
+        self.refresh()
+        self.assertEqual(calls, [(10., 0., 0., 100., 0., 60., 4.)])
+        self.assertIsNone(self.driver.geometry)
+        park.GetSphericalPortalPair = lambda: None
+        park.GetFixedPortalPair = lambda: snapshot
+        self.refresh()
+        self.assertEqual(self.driver.geometry, calls[0])
+
     def test_toggle_close_and_invalid_renderer_do_not_change_simulation(self):
         values = (0., 0., 0., 100., 0., 60., 4.)
         park = self.driver.scene.ballpark

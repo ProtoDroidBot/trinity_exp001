@@ -73,5 +73,9 @@ struct Aperture
 	Tr2Effect* effect = nullptr;
 	Vector3 center;
 	float radius = 0.f;
+	// Six leased square views for spheres, one full-size color target for disks.
+	const Tr2TextureAL* faces[6] = {};
+	Vector3 exitCenter;
+	bool spherical = false;
 };
 }

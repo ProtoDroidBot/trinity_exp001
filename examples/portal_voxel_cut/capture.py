@@ -1,4 +1,4 @@
-"""Draw two fixed local camera views of the recorded Destiny bar and its fragments."""
+"""Draw two fixed local camera views of a recorded Destiny solid and its fragments."""
 
 import argparse
 import hashlib
@@ -25,6 +25,10 @@ DIAGONAL_CAMERAS = {
 SPIN_CAMERAS = {
     "A": ((9.9, 7.85, -8.15), (.4, -.4, -.35)),
     "B": ((9.8, 7.85, -5.3), (1.6, .32, 1.6)),
+}
+U_CAMERAS = {
+    "A": ((-2.5, -13.8, -12.8), (.60, -.54, .25)),
+    "B": ((-4., -11.75, -11.8), (-.24, -.12, 2.45)),
 }
 IDENTITY = (0.,0.,0.,1.)
 
@@ -108,15 +112,51 @@ def project(camera, p):
     return [W/2 + dot(d,r)*k, H/2 - dot(d,u)*k]
 
 
+def fit_camera(camera, points, radius, margin=12):
+    """Keep a fixed camera for the run. Reframe only if the solid would leave it."""
+    eye,at=camera
+    f=norm(sub(at,eye))
+    r=norm(cross(f,(0,1,0)))
+    u=cross(r,f)
+    focal=H/(2*math.tan(math.radians(FOV/2)))
+    slopes=((W/2-margin)/focal,(H/2-margin)/focal)
+    # A point (x,z) in view axes requires x-k*z <= cameraShift <= x+k*z.
+    # Retreating by d expands both ends of this interval by k*d.
+    low,high=[-math.inf]*2,[math.inf]*2
+    def include(p):
+        v=sub(p,eye)
+        z=dot(v,f)
+        for j,axis in enumerate((r,u)):
+            x=dot(v,axis)
+            low[j]=max(low[j],x-slopes[j]*z)
+            high[j]=min(high[j],x+slopes[j]*z)
+    for p in points:
+        include(p)
+    if all(a<=0<=b for a,b in zip(low,high)):
+        return camera
+    for i in range(64):
+        angle=2*math.pi*i/64
+        for z in (-.08,.08):
+            include(((radius+.18)*math.cos(angle),(radius+.18)*math.sin(angle),z))
+    retreat=max(0.,max((a-b)/(2*k) for a,b,k in zip(low,high,slopes)))
+    dx,dy=((a+b)/2 for a,b in zip(low,high))
+    shift=tuple(dx*x+dy*y-retreat*z for x,y,z in zip(r,u,f))
+    return add(eye,shift),add(at,shift)
+
+
 def capture(resources, input_file, output):
     import blue
     import trinity as t
 
     raw = input_file.read_bytes()
     d = json.loads(raw)
-    spin=d['schema']=='destiny.portal-voxel-bar.v4'
+    multi=d['schema']=='destiny.portal-voxel-bar.v6'
+    polyhedra=multi or d['schema']=='destiny.portal-voxel-bar.v5'
+    spin=polyhedra or d['schema']=='destiny.portal-voxel-bar.v4'
     diagonal=spin or d['schema']=='destiny.portal-voxel-bar.v3'
     cameras=SPIN_CAMERAS if spin else DIAGONAL_CAMERAS if diagonal else CAMERAS
+    if multi:
+        cameras=U_CAMERAS
     if (not diagonal and d['schema'] not in ('destiny.portal-voxel-bar.v1','destiny.portal-voxel-bar.v2')) or d['cellSize'] != 1.:
         raise ValueError("expected the unit-cell native bar trajectory")
     (output/'controls').mkdir(parents=True, exist_ok=True)
@@ -168,19 +208,29 @@ def capture(resources, input_file, output):
     # double precision before a position is submitted to a float render transform.
     ring=[]
     radius=d['radius']
+    arc=.365*radius/4.
     for i in range(64):
         a=2*math.pi*i/64
         q=(0.,0.,math.sin((a+math.pi/2)/2),math.cos((a+math.pi/2)/2))
         ring.append(block(((radius+.09)*math.cos(a),(radius+.09)*math.sin(a),0.),
-                          (.365,.16,.16),(.52,.36,.83) if i%8 else (.88,.86,1.),q))
-    # A dim neutral floor with metre markings remains once the temporary ring is gone.
-    block((0,-4.36,1),(22,.18,24),(.065,.082,.105))
-    for i in range(-10,11):
-        block((i,-4.256,1),(.022,.012,23.8),(.14,.16,.19))
-        block((0,-4.242,i),(21.8,.012,.022),(.14,.16,.19))
-    for x in (-4.2,4.2):
-        block((x,-4.05,0),(.6,.4,1.1),(.22,.23,.27))
-        block((x,-3.815,0),(.47,.06,.11),(.60,.61,.67))
+                          (arc,.16,.16),(.52,.36,.83) if i%8 else (.88,.86,1.),q))
+    if multi:
+        # The cameras look up through the U. A two-metre reference grid behind
+        # the whole trajectory keeps the arms in view without a foreground deck.
+        grid,_=mesh('VoxelPatch',dict(Corner0=(-50,-30,14,0),Corner1=(50,-30,14,0),
+                                     Corner2=(50,60,14,0),Corner3=(-50,60,14,0),
+                                     Uv01=(-50,-30,50,-30),Uv23=(50,60,-50,60),
+                                     PatchColor=(.021,.031,.049,-1)))
+        place(grid,(0,0,0),(1,1,1)).boundingSphereRadius=80.
+    else:
+        # A dim neutral floor with metre markings remains after the ring disappears.
+        block((0,-4.36,1),(22,.18,24),(.065,.082,.105))
+        for i in range(-10,11):
+            block((i,-4.256,1),(.022,.012,23.8),(.14,.16,.19))
+            block((0,-4.242,i),(21.8,.012,.022),(.14,.16,.19))
+        for x in (-4.2,4.2):
+            block((x,-4.05,0),(.6,.4,1.1),(.22,.23,.27))
+            block((x,-3.815,0),(.47,.06,.11),(.60,.61,.67))
 
     parent_id=d['parentId']
     original={} if diagonal else {c['id']:tuple(c['offset']) for c in d['shapes'][str(parent_id)]}
@@ -197,10 +247,19 @@ def capture(resources, input_file, output):
     shells,patches={},{}
     if diagonal:
         import diagonal_mesh
-        for body,side in [(parent_id,'A'),(parent_id,'B'),(d['sourceId'],'A'),(d['exitId'],'B')]:
+        exits=d['exitIds'] if multi else [d['exitId']]
+        components=[(parent_id,'A','parent'),(parent_id,'B','parent'),(d['sourceId'],'A','A')]
+        components.extend((body,'B',f'B{i+1}' if multi else 'B') for i,body in enumerate(exits))
+        for body,side,label in components:
             faces=diagonal_mesh.shell(d,body,side)
-            info=diagonal_mesh.measure(faces)
-            shells['parent' if body==parent_id else side]=info
+            info=diagonal_mesh.measure(faces,polyhedra)
+            if multi:
+                regions=diagonal_mesh.region_areas([p for p in faces if p.cap])
+                info.update(bodyId=body,connectedComponents=len(diagonal_mesh.region_areas(faces)),
+                            capRegions=len(regions),capRegionAreasM2=regions)
+                if info['connectedComponents']!=1:
+                    raise ValueError(f"body {body} contains multiple unconnected exterior shells")
+            shells[label]=info
             batch=patches[body,side]=[]
             for face in faces:
                 # Supply the exact COM-relative vertices, sharing only the index
@@ -208,14 +267,22 @@ def capture(resources, input_file, output):
                 points=face.vertices+[face.vertices[-1]]*(4-len(face.vertices))
                 uv=face.uv+[face.uv[-1]]*(4-len(face.uv))
                 values={f'Corner{i}':(*p,float(body==parent_id)) for i,p in enumerate(points)}
-                values.update(Uv01=(*uv[0],*uv[1]),Uv23=(*uv[2],*uv[3]),PatchColor=face.color)
+                values.update(Uv01=(*uv[0][:2],*uv[1][:2]),Uv23=(*uv[2][:2],*uv[3][:2]),PatchColor=face.color)
+                if polyhedra and face.cap:
+                    values['CellZ']=tuple(v[2] for v in uv)
                 surface,_=mesh('VoxelPatch',values)
                 obj=place(surface,(0.,0.,0.),(1.,1.,1.))
-                obj.boundingSphereRadius=5.
+                obj.boundingSphereRadius=max(5.,radius)
                 batch.append((obj,face))
-        total=shells['A']['signedVolumeM3']+shells['B']['signedVolumeM3']
+        total=math.fsum(s['signedVolumeM3'] for k,s in shells.items() if k!='parent')
         if abs(total-shells['parent']['signedVolumeM3'])>1.e-8:
             raise ValueError("rendered fragment volumes do not conserve the original volume")
+        if multi:
+            source_areas=shells['A']['capRegionAreasM2']
+            exit_areas=sorted(shells[f'B{i+1}']['capAreaM2'] for i in range(len(exits)))
+            if (len(source_areas)!=len(exits) or any(shells[f'B{i+1}']['capRegions']!=1 for i in range(len(exits)))
+                    or any(abs(a-b)>1.e-8 for a,b in zip(source_areas,exit_areas))):
+                raise ValueError("the retained base must have one matching cap per distal arm")
 
     view, proj = t.TriView(), t.TriProjection()
     proj.PerspectiveFov(math.radians(FOV),W/H,.1,80.)
@@ -241,13 +308,12 @@ def capture(resources, input_file, output):
         if not bm.isValid or not bm.Save(str((output/path).resolve())):
             raise IOError("Trinity render-target readback failed: "+path)
 
-    def draw_shell(ball,side,closed,kind,eye,q):
-        for batch in patches.values():
-            for obj,_ in batch:
-                obj.display=False
+    def shell_origin(ball,side,closed):
         rel=sub(ball['position'],d[ball['side']])
-        if not closed and side=='B':
-            rel=half(rel)
+        return half(rel) if not closed and side=='B' else rel
+
+    def draw_shell(ball,side,closed,kind,eye,q):
+        rel=shell_origin(ball,side,closed)
         points=[]
         for obj,face in patches[ball['id'],side]:
             vertices=[add(rel,rotate(q,p) if spin else p) for p in face.vertices]
@@ -261,6 +327,18 @@ def capture(resources, input_file, output):
             obj.display=dot(sub(eye,vertices[0]),normal)>0
         return points
 
+    def bounds(side,corners):
+        pixels=[project(cameras[side],p) for p in corners]
+        if not pixels:
+            return None,None
+        extent=[min(x for x,y in pixels), min(y for x,y in pixels),
+                max(x for x,y in pixels), max(y for x,y in pixels)]
+        center=[(min(p[k] for p in corners)+max(p[k] for p in corners))*.5 for k in range(3)]
+        return extent,project(cameras[side],center)
+
+    def bodies(f,side):
+        return sorted((b for b in f['balls'] if not f['closed'] or b['side']==side),key=lambda b:b['id'])
+
     def draw(f,side,kind="beauty",record_pose=None):
         closed=f['closed']
         for o in ring:
@@ -269,15 +347,35 @@ def capture(resources, input_file, output):
             obj.display=False
         eye,at=cameras[side]
         view.SetLookAtPosition(eye,at,(0.,1.,0.))
-        ball=(next(b for b in f['balls'] if b['side']==side) if closed else f['balls'][0])
-        q=attitude(ball,side,closed) if spin and kind!='noRotation' else IDENTITY
-        if spin and record_pose is not None:
-            record_pose['rotations'][side]=q
-            record_pose['capNormals'][side]=rotate(q,(0.,0.,-1.)) if closed else None
-        parts=[] if diagonal else d['shapes'][str(ball['id'])]
+        observed=bodies(f,side)
+        if diagonal:
+            # Clear once per camera. All active pieces share one depth buffer.
+            for batch in patches.values():
+                for obj,_ in batch:
+                    obj.display=False
+            corners=[]
+            for ball in observed:
+                if kind.startswith('only-') and kind!=f"only-{ball['id']}":
+                    continue
+                q=attitude(ball,side,closed) if spin else IDENTITY
+                if kind=='noRotation':
+                    q=attitude(d['closeEvent']['parent'],side,False) if polyhedra and not closed else IDENTITY
+                points=draw_shell(ball,side,closed,kind,eye,q)
+                corners.extend(points)
+                if spin and record_pose is not None:
+                    normal=rotate(q,(0.,0.,-1.)) if closed else None
+                    record_pose['rotations'][side]=q if len(observed)==1 else None
+                    record_pose['capNormals'][side]=normal if len(observed)==1 else None
+                    if multi:
+                        position=shell_origin(ball,side,closed)
+                        record_pose['bodies'][side].append(dict(id=ball['id'],rotation=q,capNormal=normal,
+                            center=project(cameras[side],position),bounds=bounds(side,points)[0]))
+            return bounds(side,corners)
+        ball=observed[0]
+        parts=d['shapes'][str(ball['id'])]
         same={c['id'] for c in parts}
         rel=sub(ball['position'], d[ball['side']])
-        corners=draw_shell(ball,side,closed,kind,eye,q) if diagonal else []
+        corners=[]
         for c in parts:
             i=c['id']
             pos=add(rel,c['offset'])
@@ -319,13 +417,19 @@ def capture(resources, input_file, output):
                         flag=0
                     flags.append(flag)
                 params[key].value=(*flags,0)
-        pixels=[project(cameras[side],p) for p in corners]
-        if not pixels:
-            return None,None
-        extent=[min(x for x,y in pixels), min(y for x,y in pixels),
-                max(x for x,y in pixels), max(y for x,y in pixels)]
-        center=[(min(p[k] for p in corners)+max(p[k] for p in corners))*.5 for k in range(3)]
-        return extent,project(cameras[side],center)
+        return bounds(side,corners)
+
+    if polyhedra:
+        # A tiny chip can carry a large tangential velocity. Fit the whole
+        # recorded path once, preserving the original angle and physical scale.
+        cameras=dict(cameras)
+        for side,camera in cameras.items():
+            points=[]
+            for f in d['frames']:
+                for ball in bodies(f,side):
+                    q=attitude(ball,side,f['closed'])
+                    points.extend(draw_shell(ball,side,f['closed'],'empty',camera[0],q))
+            cameras[side]=fit_camera(camera,points,d['radius'])
 
     record=dict(width=W,height=H,fps=d['fps'],backend='Trinity DX11',softwareDevice=True,
                 platformId=dev.GetRenderingPlatformID(),trajectory='trajectory.json',
@@ -333,6 +437,8 @@ def capture(resources, input_file, output):
                 controls=[],frames=[])
     if diagonal:
         record['shells']=shells
+    if multi:
+        record['colors']=diagonal_mesh.U_COLORS
     check_ticks={0,d['closeTick']-1,d['closeTick'],d['controlTick'] if spin else d['kickTick'],d['frames'][-1]['tick']}
     control_kinds=['empty','noCaps']+(['noRotation'] if spin else [])
     for f in d['frames']:
@@ -341,6 +447,8 @@ def capture(resources, input_file, output):
                  bounds={},centers={})
         if spin:
             row.update(rotations={},capNormals={})
+        if multi:
+            row['bodies']={side:[] for side in cameras}
         for side in cameras:
             row['bounds'][side],row['centers'][side]=draw(f,side,record_pose=row)
             path=f"{side}/frame-{tick:04d}.png"
@@ -350,12 +458,14 @@ def capture(resources, input_file, output):
                     dev.Render()
             save(path)
             row[side]=path
-            if tick in check_ticks:
-                for kind in control_kinds:
-                    draw(f,side,kind)
-                    path=f"controls/{side}-{tick:04d}-{kind}.png"
-                    save(path)
-                    record['controls'].append(dict(index=tick,side=side,kind=kind,path=path))
+            controls=list(control_kinds) if tick in check_ticks else []
+            if multi and f['closed'] and side=='B':
+                controls.extend(f"only-{ident}" for ident in exits)
+            for kind in controls:
+                draw(f,side,kind)
+                path=f"controls/{side}-{tick:04d}-{kind}.png"
+                save(path)
+                record['controls'].append(dict(index=tick,side=side,kind=kind,path=path))
         record['frames'].append(row)
     (output/'render.json').write_text(json.dumps(record,indent=2)+'\n',encoding='utf-8')
     print(f"PASS native voxel capture: {len(record['frames'])} samples, two DX11 views",flush=True)

@@ -85,6 +85,7 @@ public:
 	EveSpaceScene* GetScene() const;
 	void SetScene( EveSpaceScene* scene );
 	bool ConfigureFixedPortalPair( double ax, double ay, double az, double bx, double by, double bz, double radius );
+	bool ConfigureSphericalPortalPair( double ax, double ay, double az, double bx, double by, double bz, double radius );
 	void ClearFixedPortalPair();
 
 	EXPOSE_TO_BLUE();
@@ -156,7 +157,7 @@ private:
 
 	ViewTargets RenderView( const RenderInfo& view, const Tr2TextureAL& colorTarget, const Span<TempOutput>& outputs, ViewTimers& timers, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext, const uint32_t colorTargetSlice = 0 );
 	ReflectionFaces PrepareReflectionFaces( Tr2RenderContext& renderContext );
-	void SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, RenderInfo* portal, Tr2RenderContext& renderContext );
+	void SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, std::vector<RenderInfo>& portals, Tr2RenderContext& renderContext );
 	std::optional<RenderInfo> PreparePortal( const EveSceneView::Camera& camera, EveSceneView::Aperture& aperture );
 	void RenderReflectionFaces( const ReflectionFaces& faces, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext );
 	void SetupUpscaling( const TextureSize2D& displaySize );
@@ -206,6 +207,7 @@ private:
 	Tr2EffectPtr m_portalEffect;
 	Vector3d m_portalEnds[2];
 	double m_portalRadius = 0.0;
+	bool m_sphericalPortal = false;
 
 	PITr2SceneVector m_toolsScenes;
 

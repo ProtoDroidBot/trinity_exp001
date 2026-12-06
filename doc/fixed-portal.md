@@ -8,6 +8,16 @@ The [DirectX 12 implementation guide](fixed-portal-dx12.md) traces the capture a
 
 These are render-target captures from the native Blue space-scene job. The grid and white cube are at the exit. The cube marks the ship's post-crossing position. The green column stands in front of the entrance and hides part of the grid.
 
+## Spherical portals
+
+For the [3767371 server commands](../../3767371custom3_portals/docs/FRONTIER_PORTALS.md), use `/portal arm sphere 250` for a 250 m radius, or `/portal test sphere 250` to start a flight. Disks remain the default. For a standalone render job, call `driver.ConfigureSphericalPortalPair(ax, ay, az, bx, by, bz, radius)` with two absolute centers separated by more than twice the common radius. `ClearFixedPortalPair()` clears either shape. The [park bridge](../python/fixed_portal_bridge.py) selects the matching method for parks with a spherical pair.
+
+The [driver](../trinity/Eve/EveSpaceSceneRenderDriver.cpp) selects the nearest visible opening whose eye is outside the sphere. It captures the loaded scene at the exit center in six 90° views each frame, each at most 512 × 512 pixels. These faces include sky and opaque geometry. They exclude recursive portal views. All six leases stay alive through the local opaque pass and the [sphere draw](../trinity/Eve/EveFixedPortalComposite.cpp). A failed capture skips the entire aperture.
+
+The sphere mesh encloses the mathematical surface. The [managed effect](../shaders/Managed/Space/System/FixedPortal.fx) intersects each eye ray with the sphere, writes the near surface's reversed depth, and adds a narrow rim. At the hit normal `n`, it reflects the incoming ray in the tangent plane, then flips world X. The server applies this same rotation to velocity and attitude. At a +Z hit this is the disk half-turn. The spherical crossing point maps to the exit surface with X flipped. Approaching from any side works.
+
+The six views share one origin, so the sky is directionally correct and nearby objects have approximate parallax. Geometry between the face near planes and the exit shell can be visible. The capture uses whatever the client already has in its scene. It does not request another system or stream remote objects. The planar split-hull demo remains disk-only.
+
 ## Follow the ship through the opening
 
 Run the [chase-camera demo](../examples/portal_follow/README.md) to watch a corvette traverse the pair. The demo samples the native Destiny client curve as each frame is drawn. Its camera stays behind the ship and crosses the plane about 0.4 seconds later. The recording includes both the view through the entrance and the direct view after the camera arrives. The offline replay lets you step between those frames.
@@ -36,7 +46,7 @@ binding = install_fixed_portals(job, driver)
 
 The job must already contain the step that executes `driver`. The [binding](../python/fixed_portal_bridge.py) reads the scene's current park immediately before that step, including after a park or pair replacement. The driver subtracts the scene's double-precision render origin after the scene update. `binding.set_enabled(False)` disables the visual without affecting flight. Use `binding.close()` when removing the job. Clearing the Destiny pair removes the opening on the next refresh.
 
-## Crossing and drawing rules
+## Disk crossing and drawing rules
 
 - Both apertures face world +Z. A viewer on the positive-Z side sees through the entrance. The camera and ship use the same 180-degree turn about Y. The [linked camera](../trinity/Eve/EveFixedPortalCamera.h) preserves screen X, Y and W and changes the depth projection to clip triangles at the exit plane. This also works when the viewer looks across the opening at an angle.
 - The driver updates the scene once, draws the exit first, then draws the [depth-tested disk](../trinity/Eve/EveFixedPortalComposite.cpp) after local opaque geometry and before transparency. The destination view does not draw another portal. If both front faces are visible, the nearer eligible disk gets the view.

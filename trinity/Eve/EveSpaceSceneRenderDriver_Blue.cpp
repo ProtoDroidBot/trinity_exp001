@@ -71,6 +71,8 @@ const Be::ClassInfo* EveSpaceSceneRenderDriver::ExposeToBlue()
 		MAP_INTERFACE( ITr2RenderNode )
 		MAP_METHOD_AND_WRAP( "ConfigureFixedPortalPair", ConfigureFixedPortalPair,
 			"Set two fixed +Z circular apertures in absolute ballpark coordinates (ax, ay, az, bx, by, bz, radius). Returns True on success." )
+		MAP_METHOD_AND_WRAP( "ConfigureSphericalPortalPair", ConfigureSphericalPortalPair,
+			"Set two disjoint spherical apertures (ax, ay, az, bx, by, bz, radius) in absolute ballpark coordinates." )
 		MAP_METHOD_AND_WRAP( "ClearFixedPortalPair", ClearFixedPortalPair, "Stop rendering the fixed portal pair." )
 
 		MAP_ATTRIBUTE(

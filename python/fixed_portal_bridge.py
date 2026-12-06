@@ -19,12 +19,19 @@ class _PortalSync:
         try:
             scene = self.driver.scene
             park = scene.ballpark if scene is not None else None
-            snapshot = park.GetFixedPortalPair() if park is not None else None
+            get_sphere = getattr(park, "GetSphericalPortalPair", None)
+            snapshot = get_sphere() if get_sphere else None
+            spherical = snapshot is not None
+            if not spherical:
+                get_disk = getattr(park, "GetFixedPortalPair", None)
+                snapshot = get_disk() if get_disk else None
             if snapshot is not None:
                 _, a, b, radius = snapshot
                 # Absolute doubles. The driver subtracts this frame's scene
                 # origin after updating the scene, including on a crossing.
-                if self.driver.ConfigureFixedPortalPair(*a, *b, radius):
+                configure = (self.driver.ConfigureSphericalPortalPair if spherical
+                             else self.driver.ConfigureFixedPortalPair)
+                if configure(*a, *b, radius):
                     return
             self.driver.ClearFixedPortalPair()
         except Exception:
