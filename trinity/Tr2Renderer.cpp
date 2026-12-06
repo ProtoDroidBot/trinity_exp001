@@ -1053,19 +1053,8 @@ float Tr2Renderer::GetAnimationTimeElapsed( float startTime )
 	return gTriDev->GetAnimationTimeElapsed( startTime );
 }
 
-namespace
-{
-uint64_t s_renderFrameSequence = 0;
-}
-
-uint64_t Tr2Renderer::GetRenderFrameSequence()
-{
-	return s_renderFrameSequence;
-}
-
 void Tr2Renderer::BeginFrame()
 {
-	++s_renderFrameSequence;
 	Vector4 timeDataOld( 0, 0, 0, 0 );
 	s_renderTimeVar.GetValue( timeDataOld );
 

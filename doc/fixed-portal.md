@@ -40,7 +40,7 @@ The job must already contain the step that executes `driver`. The [binding](../p
 
 - Both apertures face world +Z. A viewer on the positive-Z side sees through the entrance. The camera and ship use the same 180-degree turn about Y. The [linked camera](../trinity/Eve/EveFixedPortalCamera.h) preserves screen X, Y and W and changes the depth projection to clip triangles at the exit plane. This also works when the viewer looks across the opening at an angle.
 - The driver updates the scene once, draws the exit first, then draws the [depth-tested disk](../trinity/Eve/EveFixedPortalComposite.cpp) after local opaque geometry and before transparency. The destination view does not draw another portal. If both front faces are visible, the nearer eligible disk gets the view.
-- This first version targets ordinary perspective and opaque space objects. Active TAA, upscaling or debug visualization suppresses the portal. An unavailable effect, invalid camera or an aperture below floating-point resolution also leaves the ordinary scene visible. The rigid hull cut is verified in DX11 color and depth. Remote sky, transparent materials, temporal effects, animated hulls and through-portal picking remain outside this prototype.
+- The portal view draws the scene's nebula, starfield and opaque space objects with an ordinary perspective camera. Active TAA, upscaling or debug visualization suppresses the portal. An unavailable effect, invalid camera or an aperture below floating-point resolution also leaves the ordinary scene visible. The rigid hull cut is verified in DX11 color and depth. Transparent materials, temporal effects, animated hulls and through-portal picking remain outside this prototype.
 
 ## Verify the alignment
 

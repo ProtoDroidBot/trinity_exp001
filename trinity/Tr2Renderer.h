@@ -128,8 +128,6 @@ public:
 
 	static void BeginFrame();
 	static void EndFrame();
-	// Sequence of actual render submissions, including manual windowless Render().
-	static uint64_t GetRenderFrameSequence();
 	static unsigned long long GetCurrentFrameCounter();
 
 	static HRESULT BeginRenderContext();

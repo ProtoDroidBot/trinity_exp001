@@ -2010,26 +2010,11 @@ bool EveSpaceScene::RenderBackgroundPass( const Tr2TextureAL& depthMap, const Tr
 	return hasBackgroundDistortionBatches;
 }
 
-// --------------------------------------------------------------------------------------
-// Description:
-//   Render all background objects, nebula, stars, planets etc.
-// Returns:
-//   boolean indicating whether background distortion is required.
-// --------------------------------------------------------------------------------------
-bool EveSpaceScene::RenderBackgroundPassObjects( const Tr2TextureAL& depthMap, const Tr2TextureAL& distortionMap, Tr2RenderContext& renderContext, BackgroundRenderingReason reason )
+void EveSpaceScene::RenderSky( Tr2RenderContext& renderContext, BackgroundRenderingReason reason )
 {
-	TRINITY_STATS_ZONE( __FUNCTION__ );
-
-	std::vector<ITr2Renderable*> visible;
-	Tr2RenderableSortList transparentObjects;
-
-	bool hasBackgroundDistortionBatches = false;
-
-
 	// nebula
 	if( m_backgroundEffect )
 	{
-
 		if( reason == BACKGROUND_RENDER_REFLECTION )
 		{
 			// multiply the nebula intensity with the reflection multiplier so we can control the reflection intensity
@@ -2054,6 +2039,41 @@ bool EveSpaceScene::RenderBackgroundPassObjects( const Tr2TextureAL& depthMap, c
 					 Tr2EffectStateManager::RM_ALPHA_ADDITIVE,
 					 renderContext );
 	}
+}
+
+void EveSpaceScene::RenderPortalSky( const Matrix& projection, const Matrix& clippedProjection, Tr2RenderContext& renderContext )
+{
+	if( !m_backgroundRenderingEnabled || !( m_backgroundEffect || m_starfield ) )
+		return;
+
+	// The linked camera sees an infinite sky. Only local geometry uses the exit plane.
+	Tr2Renderer::SetProjectionTransform( projection );
+	PopulateAndApplyPerFrameData( renderContext );
+	renderContext.RenderPassHint( { Tr2LoadAction::LOAD, Tr2StoreAction::STORE }, { Tr2LoadAction::LOAD, Tr2StoreAction::STORE } );
+	RenderSky( renderContext, BACKGROUND_RENDER_COLOR );
+	renderContext.Clear( CLEARFLAGS_ZBUFFER, 0, 0, 0 );
+	renderContext.m_esm.EndManagedRendering();
+	Tr2Renderer::SetClippedProjectionTransform( clippedProjection, projection );
+	PopulateAndApplyPerFrameData( renderContext );
+}
+
+// --------------------------------------------------------------------------------------
+// Description:
+//   Render all background objects, nebula, stars, planets etc.
+// Returns:
+//   boolean indicating whether background distortion is required.
+// --------------------------------------------------------------------------------------
+bool EveSpaceScene::RenderBackgroundPassObjects( const Tr2TextureAL& depthMap, const Tr2TextureAL& distortionMap, Tr2RenderContext& renderContext, BackgroundRenderingReason reason )
+{
+	TRINITY_STATS_ZONE( __FUNCTION__ );
+
+	std::vector<ITr2Renderable*> visible;
+	Tr2RenderableSortList transparentObjects;
+
+	bool hasBackgroundDistortionBatches = false;
+
+
+	RenderSky( renderContext, reason );
 
 	// backgroundobjects
 	if( !m_backgroundObjects.empty() )

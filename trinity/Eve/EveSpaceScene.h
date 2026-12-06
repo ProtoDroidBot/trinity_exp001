@@ -643,6 +643,8 @@ protected:
 		BACKGROUND_RENDER_REFLECTION,
 	};
 
+	void RenderSky( Tr2RenderContext& renderContext, BackgroundRenderingReason reason );
+	void RenderPortalSky( const Matrix& projection, const Matrix& clippedProjection, Tr2RenderContext& renderContext );
 	bool RenderBackgroundPassObjects( const Tr2TextureAL& depthMap, const Tr2TextureAL& distortionMap, Tr2RenderContext& renderContext, BackgroundRenderingReason reason );
 
 	Tr2ShLightingManagerPtr m_shLightingManager;

@@ -175,8 +175,6 @@ void EveSpaceSceneRenderDriver::ReleaseResources( TriStorage s )
 {
 	if( s == TriStorageFlags::TRISTORAGE_ALL )
 	{
-		m_portalCapture.reset();
-		m_portalCaptureFrame.reset();
 		DeleteUpscalingContext( m_upscalingContext );
 		m_upscalingContext = nullptr;
 		m_upscalingInfo = Tr2UpscalingAL::UpscalingInfo();
@@ -505,9 +503,6 @@ bool EveSpaceSceneRenderDriver::ConfigureFixedPortalPair( double ax, double ay, 
 	    !( float( radius ) > 0.f ) || !std::isfinite( float( radius ) ) ||
 	    ( dz == 0.0 && std::hypot( 0.5*dx, 0.5*dy ) <= radius ) )
 		return false;
-	if( m_portalRadius != radius || m_portalEnds[0].x != ax || m_portalEnds[0].y != ay || m_portalEnds[0].z != az ||
-	    m_portalEnds[1].x != bx || m_portalEnds[1].y != by || m_portalEnds[1].z != bz )
-		m_portalCapture.reset();
 	m_portalEnds[0] = Vector3d( ax, ay, az );
 	m_portalEnds[1] = Vector3d( bx, by, bz );
 	m_portalRadius = radius;
@@ -518,7 +513,6 @@ void EveSpaceSceneRenderDriver::ClearFixedPortalPair()
 {
 	m_portalRadius = 0.0;
 	m_portalEffect = nullptr;
-	m_portalCapture.reset();
 }
 
 std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::PreparePortal( const EveSceneView::Camera& camera, EveSceneView::Aperture& aperture )
@@ -579,9 +573,6 @@ std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::
 void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destinations, const Span<TempOutput>& outputs, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext )
 {
 	const bool hasCamera = m_camera || ( m_view && m_projection );
-	const auto frame = Tr2Renderer::GetRenderFrameSequence();
-	if( m_portalCaptureFrame != frame )
-		m_portalCapture.reset();
 
 	if( !m_enableRendering )
 	{
@@ -653,7 +644,6 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 		UpdateSceneFrame( mainView.camera, realTime, simTime, rootTimer, renderContext );
 		EveSceneView::Aperture aperture{};
 		auto portal = PreparePortal( mainView.camera, aperture );
-		const bool capture = portal && m_portalCaptureFrame != frame;
 		ReflectionFaces reflectionFaces;
 		{
 			TimeSection beginFrameSection( m_timers.beginFrame, "BeginFrame", rootTimer, renderContext );
@@ -662,7 +652,7 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 			reflectionFaces = PrepareReflectionFaces( renderContext );
 
 			// the lights are gathered once, for all views
-			SetLightViews( mainView, reflectionFaces, capture ? &*portal : nullptr, renderContext );
+			SetLightViews( mainView, reflectionFaces, portal ? &*portal : nullptr, renderContext );
 			m_scene->GatherDynamicLights( renderContext );
 		}
 		{
@@ -670,26 +660,19 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 			// set the frame reflection timer as the root timer so we get correct timer paths
 			RenderReflectionFaces( reflectionFaces, realTime, simTime, m_timers.reflections, renderContext );
 		}
-		if( capture )
+		// The pooled target is returned after the aperture draw in this invocation.
+		Tr2GpuResourcePool::Texture portalColor;
+		if( portal )
 		{
-			auto portalColor = m_gpuResourcePool.GetTempTexture( "fixedPortalColor", renderSize, m_internalPixelFormat, Tr2GpuUsage::RENDER_TARGET | Tr2GpuUsage::SHADER_RESOURCE );
+			portalColor = m_gpuResourcePool.GetTempTexture( "fixedPortalColor", renderSize, m_internalPixelFormat, Tr2GpuUsage::RENDER_TARGET | Tr2GpuUsage::SHADER_RESOURCE );
 			if( portalColor.IsValid() )
 			{
 				TimeSection section( m_timers.portalView.total, "FixedPortalView", rootTimer, renderContext );
 				RenderView( *portal, portalColor, {}, m_timers.portalView, realTime, simTime, m_timers.portalView.total, renderContext );
 				renderContext.m_esm.SetRenderTarget( 0, {} );
-				m_portalCapture = PortalCapture{ std::move( portalColor ), portal->camera.view, *portal->camera.clippedProjection, renderSize, simTime };
-				m_portalCaptureFrame = frame;
+				aperture.color = &portalColor.Get();
+				mainView.aperture = &aperture;
 			}
-		}
-		// A render job may evaluate the same driver twice in one device frame.
-		// Reuse only a matching view; a second eye never samples the first eye's image.
-		if( portal && m_portalCapture && m_portalCapture->simTime == simTime &&
-		    m_portalCapture->size.width == renderSize.width && m_portalCapture->size.height == renderSize.height &&
-		    m_portalCapture->view == portal->camera.view && m_portalCapture->clippedProjection == *portal->camera.clippedProjection )
-		{
-			aperture.color = &m_portalCapture->color.Get();
-			mainView.aperture = &aperture;
 		}
 		{
 			TimeSection totalSection( m_timers.mainView.total, "MainView", rootTimer, renderContext );
@@ -836,10 +819,12 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 	const Tr2TextureAL& velocityMap = targets.velocity;
 
 	bool hasBackgroundDistortionBatches = false;
-	if( !view.scene.portalOpaqueOnly )
 	{
 		TimeSection backgroundSection( timers.background, "BackgroundPass", rootTimer, renderContext );
-		hasBackgroundDistortionBatches = m_scene->RenderBackgroundPass( depthBuffer, distortionMap, velocityMap, view.scene, renderContext );
+		if( view.scene.portalOpaqueOnly )
+			m_scene->RenderPortalSky( view.camera.projection, *view.camera.clippedProjection, renderContext );
+		else
+			hasBackgroundDistortionBatches = m_scene->RenderBackgroundPass( depthBuffer, distortionMap, velocityMap, view.scene, renderContext );
 	}
 	if( view.scene.distortion && hasBackgroundDistortionBatches )
 	{

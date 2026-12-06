@@ -206,15 +206,6 @@ private:
 	Tr2EffectPtr m_portalEffect;
 	Vector3d m_portalEnds[2];
 	double m_portalRadius = 0.0;
-	struct PortalCapture
-	{
-		Tr2GpuResourcePool::Texture color;
-		Matrix view, clippedProjection;
-		TextureSize2D size;
-		Be::Time simTime;
-	};
-	std::optional<PortalCapture> m_portalCapture;
-	std::optional<uint64_t> m_portalCaptureFrame;
 
 	PITr2SceneVector m_toolsScenes;
 
