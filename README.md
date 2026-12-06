@@ -8,6 +8,8 @@ exposure layer through Blue. It is one of the [Carbon Engine components](https:/
 
 The [one-hop fixed portal guide](doc/fixed-portal.md) shows how to connect the space renderer to a Destiny ballpark and reproduce the DX11 crossing test.
 
+The [ship-following demo](examples/portal_follow/README.md) renders a corvette crossing the portal, records its chase camera, and measures the alignment of the exit scene.
+
 ### Prerequisites
 
 - Git, with SSH access to GitHub. The two submodules clone over HTTPS, but the `carbon-*` packages that vcpkg

@@ -1,0 +1,15 @@
+{
+  "adapter": "NVIDIA GeForce RTX 5090",
+  "display": "\\\\.\\DISPLAY1",
+  "vendorID": 4318,
+  "deviceID": 11141,
+  "luid": "00000000000255cd",
+  "hresult": "0x00000000",
+  "trinityStorageFilterMatched": true,
+  "trinityRetrievalFilterMatched": true,
+  "stored": 1,
+  "visible": 0,
+  "deniedByStorageFilter": 1241,
+  "discardedByCountLimit": 0,
+  "messages": []
+}

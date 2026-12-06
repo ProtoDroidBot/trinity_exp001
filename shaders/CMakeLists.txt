@@ -38,6 +38,7 @@ set(_SHADER_SOURCES
     include/Carbon/SpaceScene/MeshMorphing.fxh
     include/Carbon/SpaceScene/PerObjectData.fxh
     include/Carbon/SpaceScene/PerSceneData.fxh
+    include/Carbon/SpaceScene/PortalHullClip.fxh
     include/Carbon/SpaceScene/Volumetrics.fxh
     include/Carbon/UI/UI.fxh
     include/Carbon/Bindless.fxh

@@ -2,9 +2,21 @@
 
 The space render driver can show opaque geometry at the other end of Destiny's fixed portal pair. The driver renders the same loaded scene from a linked camera into an HDR texture, then samples that texture through a circular opening in the main view. The opening writes local plane depth. Nearer opaque objects hide it and local transparency draws afterward.
 
+The [DirectX 12 implementation guide](fixed-portal-dx12.md) traces the capture and aperture draw through TrinityAL and includes the native RTX 5090 frame, pixel measurements and reproduction commands.
+
 ![Native Trinity scene, first with the portal disabled and then with the same camera looking through the entrance](images/one-hop-native.png)
 
 These are render-target captures from the native Blue space-scene job. The grid and white cube are at the exit. The cube marks the ship's post-crossing position. The green column stands in front of the entrance and hides part of the grid.
+
+## Follow the ship through the opening
+
+Run the [chase-camera demo](../examples/portal_follow/README.md) to watch a corvette traverse the pair. The demo samples the native Destiny client curve as each frame is drawn. Its camera stays behind the ship and crosses the plane about 0.4 seconds later. The recording includes both the view through the entrance and the direct view after the camera arrives. The offline replay lets you step between those frames.
+
+### A hull that straddles the opening
+
+The [Trinity hull binding](../python/fixed_portal_hull.py) places two render instances of the same rigid mesh at poses related by the portal half-turn. The instance at A keeps the part of the hull on A's positive-Z side. The instance at B keeps the complementary part. The cut is expressed in authored mesh coordinates, including the mesh pivot, orientation and scale. A shader clip distance cuts triangles at the plane in both the opaque and depth passes. Once the bounds clear the opening, Trinity draws a single whole hull again. Destiny still simulates only one ball.
+
+Use separate effect parameters per instance. The [shader integration guide](../tests/portal/follow-material/README.md) shows how to add the plane to a rigid hull material. The chase obtains the accepted passage from `park.GetFixedPortalTraversal(ship.id, nativeSampleTime)` so proximity to a portal alone cannot make a second ship appear. The [silhouette test](../tests/portal/verify_split_hull.py) compares the final rendered outline with an independently drawn, uncut corvette at the same apparent pose.
 
 ## Enable it in a space-scene job
 
@@ -28,7 +40,7 @@ The job must already contain the step that executes `driver`. The [binding](../p
 
 - Both apertures face world +Z. A viewer on the positive-Z side sees through the entrance. The camera and ship use the same 180-degree turn about Y. The [linked camera](../trinity/Eve/EveFixedPortalCamera.h) preserves screen X, Y and W and changes the depth projection to clip triangles at the exit plane. This also works when the viewer looks across the opening at an angle.
 - The driver updates the scene once, draws the exit first, then draws the [depth-tested disk](../trinity/Eve/EveFixedPortalComposite.cpp) after local opaque geometry and before transparency. The destination view does not draw another portal. If both front faces are visible, the nearer eligible disk gets the view.
-- This first version targets ordinary perspective and opaque space objects. Active TAA, upscaling or debug visualization suppresses the portal. An unavailable effect, invalid camera or an aperture below floating-point resolution also leaves the ordinary scene visible. Remote sky, transparent objects, temporal effects, through-portal picking and split rendering of a hull straddling the boundary are outside this implementation.
+- This first version targets ordinary perspective and opaque space objects. Active TAA, upscaling or debug visualization suppresses the portal. An unavailable effect, invalid camera or an aperture below floating-point resolution also leaves the ordinary scene visible. The rigid hull cut is verified in DX11 color and depth. Remote sky, transparent materials, temporal effects, animated hulls and through-portal picking remain outside this prototype.
 
 ## Verify the alignment
 

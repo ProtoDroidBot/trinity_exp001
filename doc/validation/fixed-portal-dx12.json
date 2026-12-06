@@ -1,0 +1,71 @@
+{
+  "runtime": {
+    "backend": "dx12",
+    "module": "_trinity_dx12_internal.pyd",
+    "adapter": "NVIDIA GeForce RTX 5090",
+    "vendorID": 4318,
+    "deviceID": 11141,
+    "preparedEffect": "res:/graphics/effect.dx12/managed/space/system/fixedportal.sm_hi"
+  },
+  "targetSize": [
+    384,
+    256
+  ],
+  "destinationShip": [
+    99.0,
+    0.5,
+    69.50148282148682
+  ],
+  "views": {
+    "native-portal": {
+      "eye": [
+        0.0,
+        0.0,
+        10.0
+      ],
+      "expected": [
+        203.36849466259784,
+        122.31575266870108
+      ],
+      "measured": [
+        203.5,
+        122.0
+      ],
+      "errorPixels": 0.34204298203165934,
+      "changedBrightPixels": 132,
+      "changedExteriorPixels": 0
+    },
+    "native-strafe": {
+      "eye": [
+        3.0,
+        0.8,
+        10.0
+      ],
+      "expected": [
+        169.26301067480432,
+        131.41054839877935
+      ],
+      "measured": [
+        169.0,
+        131.5
+      ],
+      "errorPixels": 0.2778060546891685,
+      "changedBrightPixels": 132,
+      "changedExteriorPixels": 0
+    }
+  },
+  "room": {
+    "linkedPixels": 2437,
+    "changedExteriorPixels": 0,
+    "foregroundPixels": 2848,
+    "foregroundPixelsWithin3": 2773,
+    "greenForegroundPixels": 2846,
+    "originalGreenForegroundPixels": 2846,
+    "maxForegroundChannelChange": 7,
+    "interiorPixels": 2514,
+    "exactInteriorPixels": 2514,
+    "blockedGridPixels": 195,
+    "blockedInteriorGridPixels": 184
+  },
+  "sameTickRenders": 2
+}

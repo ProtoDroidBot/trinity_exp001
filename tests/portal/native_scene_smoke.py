@@ -1,6 +1,6 @@
-"""Render a Destiny-linked portal in a native DX11 Trinity job and read pixels.
+"""Render a Destiny-linked portal in a native Trinity job and read pixels.
 
-Run in the Windows Blue Exefile host with Destiny and the DX11 Trinity module
+Run in the Windows Blue Exefile host with Destiny and a DX11 or DX12 Trinity module
 on PYTHONPATH. Pass the mounted local resource folder and output folder.
 The mount must contain the compiled FixedPortal effect and the client cube,
 White effect and normal space-renderer resources. A blue.paths alias only
@@ -15,7 +15,26 @@ import os
 import sys
 
 
-def run(resource_root, output):
+def hidden_window(width, height):
+    """Supply the HWND required by the DX12 swap chain without showing a window."""
+    import atexit
+    import ctypes
+    from ctypes import wintypes as w
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    create = user32.CreateWindowExW
+    create.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int,
+                       ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]
+    create.restype = w.HWND
+    hwnd = create(0, "STATIC", "Trinity DX12 portal test", 0x00CF0000, 0, 0,
+                  width, height, None, None, None, None)  # WS_OVERLAPPEDWINDOW, no WS_VISIBLE
+    if not hwnd:
+        raise ctypes.WinError(ctypes.get_last_error())
+    user32.DestroyWindow.argtypes = [w.HWND]
+    atexit.register(user32.DestroyWindow, hwnd)
+    return hwnd
+
+
+def run(resource_root, output, expected_backend=None, dx12_info_queue=False):
     import blue
     import trinity
     import destiny
@@ -23,19 +42,40 @@ def run(resource_root, output):
     from fixed_portal_bridge import install_fixed_portals
 
     output.mkdir(parents=True, exist_ok=True)
+    backend = trinity.platform
+    if backend not in ('dx11', 'dx12') or (expected_backend and backend != expected_backend):
+        raise RuntimeError(f"unexpected Trinity backend {backend!r} (requested {expected_backend!r})")
+    if dx12_info_queue and backend != 'dx12':
+        raise ValueError("D3D12 diagnostics require the DX12 backend")
+    native_name = '_trinity_' + backend
+    native = next(m for n, m in sys.modules.items() if n == native_name or n.startswith(native_name + '_'))
+    runtime = dict(backend=backend, module=Path(native.__file__).name)
     blue.paths.SetSearchPath("res", str(resource_root.resolve()) + os.sep)
     cube = "dx9/model/ui/creation/module_placeholder/unit_cube_1m.cmf"
     white = "Graphics/Effect/Managed/Space/Visualizer/White.fx"
-    for real in (cube, "Graphics/Effect.dx11/Managed/Space/Visualizer/White.sm_hi",
-                 "Graphics/Effect.dx11/Managed/Space/System/FixedPortal.sm_hi",
-                 "Graphics/Effect.dx11/Managed/Space/PostProcess/ToneMapping.sm_hi"):
+    effects = f"graphics/effect.{backend}/managed/space"
+    portal_file = f"{effects}/system/fixedportal.sm_hi"
+    for real in (cube, f"{effects}/visualizer/white.sm_hi", f"{effects}/visualizer/greenscreen.sm_hi",
+                 portal_file, f"{effects}/postprocess/tonemapping.sm_hi"):
         if not (resource_root / real).is_file():
             raise FileNotFoundError(resource_root / real)
 
     width, height = 384, 256
     dev = trinity.TriDevice()
-    dev.deviceType = trinity.TriDeviceType.SOFTWARE
-    dev.CreateWindowlessDevice()
+    if backend == 'dx12':
+        # DX12 initializes its back buffers from a swap chain. The image is
+        # still read from the render job's own target, independent of the HWND.
+        dev.deviceType = trinity.TriDeviceType.HARDWARE
+        dev.CreateWindowedDevice(hidden_window(width, height), width, height)
+        info = trinity.Tr2VideoAdapters().GetAdapterInfo(dev.adapter)
+        name = info.description.decode() if isinstance(info.description, bytes) else info.description
+        runtime.update(adapter=name, vendorID=info.vendorID, deviceID=info.deviceID)
+    else:
+        dev.deviceType = trinity.TriDeviceType.SOFTWARE
+        dev.CreateWindowlessDevice()
+    print("Native runtime", native.__file__, runtime, flush=True)
+    portal_effect = trinity.Tr2Effect()
+    portal_effect.effectFilePath = "res:/Graphics/Effect/Managed/Space/System/FixedPortal.fx"
     park = destiny.Ballpark()
     park.isMaster = True
     ship = add_ball_to_park(park, ball_id=23, radius=0.5, mass=13000000.,
@@ -212,7 +252,13 @@ def run(resource_root, output):
                    for name, x, y in (("native-portal", 0., 0.), ("native-strafe", 3., 0.8))}
         successive_renders()
         room_stats = room()
-        report = dict(destinationShip=position, views=reports, room=room_stats, sameTickRenders=2)
+        resource = portal_effect.effectResource
+        if not (resource and resource.isGood and resource.isPrepared and
+                resource.path.lower() == "res:/" + portal_file):
+            raise AssertionError("the expected platform's aperture effect was not prepared")
+        runtime["preparedEffect"] = resource.path
+        report = dict(runtime=runtime, targetSize=[width, height], destinationShip=position,
+                      views=reports, room=room_stats, sameTickRenders=2)
         (output / "native-portal-report.json").write_text(json.dumps(report, indent=2))
         print(json.dumps(report), flush=True)
         for name, r in reports.items():
@@ -225,20 +271,28 @@ def run(resource_root, output):
                 r["greenForegroundPixels"] != r["originalGreenForegroundPixels"] or
                 r["greenForegroundPixels"] < r["interiorPixels"] or r["maxForegroundChannelChange"] > 8):
             raise AssertionError("the linked grid or foreground depth check failed")
-        print("PASS native portal scene readback", flush=True)
     finally:
         link.close()
         park.ClearAll()
+        if dx12_info_queue:
+            from dx12_diagnostics import collect
+            queue = collect(dev, output)
+            if any(m["severity"] in (0, 1) for m in queue["messages"]):
+                raise AssertionError("D3D12 reported a device error. See dx12-debug-queue.json")
+    print("PASS native portal scene readback", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("resource_root", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--backend", choices=("dx11", "dx12"), help="fail if a different native backend loads")
+    parser.add_argument("--dx12-info-queue", action="store_true", help="record D3D12 diagnostics with /deviceDebug=1")
     parser.add_argument("--dll-dir", action="append", type=Path, default=[])
     args = parser.parse_args()
     handles = [os.add_dll_directory(str(d.resolve())) for d in args.dll_dir]
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import blue
     sys.modules['_scheduler'] = blue.LoadExtension('_scheduler')
     import scheduler
@@ -246,7 +300,7 @@ if __name__ == "__main__":
 
     def main():
         try:
-            run(args.resource_root, args.output)
+            run(args.resource_root, args.output, args.backend, args.dx12_info_queue)
         except Exception as e:
             failures.append(e)
 

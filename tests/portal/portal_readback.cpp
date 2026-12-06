@@ -1,8 +1,14 @@
-// DX11 raster/readback fixture. Uses the space driver's camera and disk projection,
+// Native raster/readback fixture. Uses the space driver's camera and disk projection,
 // its actual two HLSL entry points, and absolute positions emitted by a native Destiny tick.
 #include "Eve/EveFixedPortalCamera.h"
 #include "Eve/EveFixedPortalDisk.h"
+#ifdef PORTAL_TEST_DX12
+#include <d3d12.h>
+#include <d3d12sdklayers.h>
+#include <dxgi1_4.h>
+#else
 #include <d3d11.h>
+#endif
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <array>
@@ -26,7 +32,7 @@ void check( HRESULT hr )
 	if( FAILED( hr ) )
 	{
 		char s[48];
-		sprintf_s( s, "DX11/D3DCompiler HRESULT 0x%08lx", static_cast<unsigned long>( hr ) );
+		sprintf_s( s, "DirectX HRESULT 0x%08lx", static_cast<unsigned long>( hr ) );
 		throw std::runtime_error( s );
 	}
 }
@@ -42,12 +48,15 @@ struct GPUV
 	Vector4 clip;
 	Vector3 color;
 };
+#ifndef PORTAL_TEST_DX12
 struct Target
 {
 	ComPtr<ID3D11Texture2D> texture;
 	ComPtr<ID3D11RenderTargetView> rtv;
 	ComPtr<ID3D11ShaderResourceView> srv;
 };
+#endif
+const Vector3 exitClear( .025f, .105f, .15f ), localClear( .036f, .044f, .078f );
 const Vector3 shipColor( 1, .75f, .12f ), frameColor( .14f, .23f, .34f ), edgeColor( .41f, .86f, .91f ), localColor( .79f, .35f, .22f );
 void tri( Shape& s, V a, V b, V c )
 {
@@ -85,6 +94,9 @@ void writePPM( const fs::path& path, const Image& pixels )
 		f.write( reinterpret_cast<const char*>( p.data() ), 3 );
 	require( f.good(), "Failed writing GPU capture" );
 }
+#ifdef PORTAL_TEST_DX12
+#include "dx12/renderer.inl"
+#else
 struct Renderer
 {
 	ComPtr<ID3D11Device> d;
@@ -220,6 +232,7 @@ struct Renderer
 		return result;
 	}
 };
+#endif
 std::pair<float, float> pixelOf( Vector3 pt, const Matrix& vp )
 {
 	auto q = Transform( Vector4( pt, 1.f ), vp );
@@ -328,10 +341,10 @@ try
 			Shape marker;
 			const auto p = sample.actual;
 			quad( marker, p + Vector3( -.18f, 0, 0 ), p + Vector3( 0, .18f, 0 ), p + Vector3( .18f, 0, 0 ), p + Vector3( 0, -.18f, 0 ), shipColor );
-			gpu.begin( gpu.child, Vector3( .025f, .105f, .15f ) );
+			gpu.begin( gpu.child, exitClear );
 			if( i == 1 )
 				gpu.draw( marker, cvp );
-			gpu.begin( gpu.main, Vector3( .036f, .044f, .078f ) );
+			gpu.begin( gpu.main, localClear );
 			if( i == 0 )
 				gpu.draw( marker, vp );
 			gpu.disk( a, r, vp );
@@ -346,10 +359,10 @@ try
 		Shape straddling, reference;
 		tri( straddling, { v0, pink }, { v1, pink }, { v2, pink } );
 		quad( reference, cut1, v1, v2, cut2, pink );
-		gpu.begin( gpu.child, Vector3( 0, 0, 0 ) );
+		gpu.begin( gpu.child, exitClear );
 		gpu.draw( straddling, cvp );
 		auto clippedPixels = gpu.read( gpu.child );
-		gpu.begin( gpu.child, Vector3( 0, 0, 0 ) );
+		gpu.begin( gpu.child, exitClear );
 		gpu.draw( reference, linked * EveFixedPortal::ReversePerspectiveDepth( projection ) );
 		auto analytic = gpu.read( gpu.child );
 		unsigned covered = 0, mismatches = 0;
@@ -359,13 +372,15 @@ try
 			mismatches += analytic[i] != clippedPixels[i];
 		}
 		require( covered > 500 && mismatches <= 4, "Straddling triangle does not match geometric exit clipping" );
-		gpu.begin( gpu.child, Vector3( .025f, .105f, .15f ) );
+		std::cout << ( shot ? "strafe" : "front" ) << " exit clip: " << covered << " reference pixels, "
+		          << mismatches << " differing pixels\n";
+		gpu.begin( gpu.child, exitClear );
 		gpu.draw( scene, cvp );
 		Image remote = gpu.read( gpu.child );
 		gpu.draw( invalid, cvp );
 		require( remote == gpu.read( gpu.child ), "Wrong-side geometry leaked past the exit plane" );
 		require( markerError( remote, expected ) < 1, "Exit marker is displaced from predicted ship position" );
-		gpu.begin( gpu.main, Vector3( .036f, .044f, .078f ) );
+		gpu.begin( gpu.main, localClear );
 		gpu.draw( scene, vp );
 		Image before = gpu.read( gpu.main );
 		gpu.disk( a, r, vp );
@@ -398,10 +413,10 @@ try
 	Matrix linked, clipped;
 	require( EveFixedPortal::DiskMayIntersectFrustum( a, r, closeView * lens ), "Entrance culled early at the near plane" );
 	require( EveFixedPortal::BuildCamera( closeView, lens, Vector3d( a ), Vector3d( b ), linked, clipped ), "No exit camera on final approach" );
-	gpu.begin( gpu.child, Vector3( .025f, .105f, .15f ) );
+	gpu.begin( gpu.child, exitClear );
 	gpu.draw( scene, linked * EveFixedPortal::ReversePerspectiveDepth( clipped ) );
 	const auto closeExit = gpu.read( gpu.child );
-	gpu.begin( gpu.main, Vector3( 0, 0, 0 ) );
+	gpu.begin( gpu.main, localClear );
 	gpu.disk( a, r, closeView * EveFixedPortal::ReversePerspectiveDepth( lens ) );
 	require( gpu.read( gpu.main ) == closeExit, "Near-clipped aperture left a gap before crossing" );
 	const Matrix back = LookAtMatrix( a - Vector3( 0, 0, .0125f ), a, Vector3( 0, 1, 0 ) );

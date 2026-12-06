@@ -107,6 +107,9 @@ add_subdirectory(shaders)
 if(BUILD_TESTING AND BUILD_DX11 AND DESTINY_PORTAL_FIXTURE)
     add_subdirectory(tests/portal)
 endif()
+if(BUILD_TESTING AND BUILD_DX12 AND DESTINY_PORTAL_FIXTURE)
+    add_subdirectory(tests/portal/dx12)
+endif()
 
 if(CMAKE_PROJECT_NAME STREQUAL carbon-trinity AND NOT BUILD_FOR_PYTHON_2)
     # Determine if/when to generate/build documentation. The rules are as follows:

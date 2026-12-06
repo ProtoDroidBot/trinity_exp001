@@ -2131,7 +2131,10 @@ endif()
 
 # Targets are now handled via vcpkg features.
 if (NOT INSTALL_TO_MONOLITH)
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../python/fixed_portal_bridge.py DESTINATION bin/python)
+    install(FILES
+        ${CMAKE_CURRENT_SOURCE_DIR}/../python/fixed_portal_bridge.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/../python/fixed_portal_hull.py
+        DESTINATION bin/python)
     # # Install rule for available public headers
     install(FILES ${PUBLIC_HEADER_FILES} DESTINATION include)
 

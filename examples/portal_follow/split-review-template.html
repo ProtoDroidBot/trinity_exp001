@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trinity | Split hull close-up</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#0b131c;color:#eff4fa}
+main{max-width:920px;margin:auto;padding:24px}header p,aside{color:#afbecb}h1{font-size:clamp(1.5rem,4vw,2.2rem);margin:0}
+.tiles{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+figure{margin:0;background:#1d2a37;border:1px solid #354452}img{display:block;width:100%;image-rendering:pixelated}
+figcaption{padding:4px 10px;color:#d1e4ed;font-size:.95rem}input{width:100%;accent-color:#79d5d2}
+button{background:#203643;color:inherit;border:1px solid #516b79;padding:5px 12px;border-radius:4px;cursor:pointer}
+p,output{font-variant-numeric:tabular-nums}a{color:#9edee3}
+</style><main><header><h1>Where the hull meets the portal</h1>
+<p>Step across the instant the ship’s center moves to the exit. All four crops use the same camera framing and scale.</p></header>
+<div class="tiles">
+<figure><img alt="Entrance half of the hull" id="a"><figcaption>Entrance half, isolated</figcaption></figure>
+<figure><img alt="Exit half of the hull" id="b"><figcaption>Exit half, isolated</figcaption></figure>
+<figure><img alt="Finished chase-camera image" id="c"><figcaption>Actual chase-camera image</figcaption></figure>
+<figure><img alt="Uncut reference hull" id="d"><figcaption>Uncut reference at the same apparent pose</figcaption></figure>
+</div><p><output id="info"></output></p><input id="time" type="range" min="0" value="0" aria-label="Crossing sample">
+<p><button id="prev">Previous</button> <button id="next">Next</button> <button id="center">First center sample at exit</button></p>
+<aside>The two upper views have the portal surface disabled so each material’s own cut is visible.
+The percentage compares the silhouette in the actual scene with the complete reference hull. <a href="replay.html">Open full chase replay</a></aside></main>
+<script>
+const samples=/*SAMPLES*/null,center=/*CENTER*/0,e=id=>document.getElementById(id);let i=0;
+function show(n){i=Math.max(0,Math.min(samples.length-1,n));const s=samples[i];e('time').value=i;
+ for(const [k,id] of ['a','b','c','d'].entries())e(id).src='data:image/png;base64,'+s.images[k];
+ e('info').textContent=s.label+'   ·   '+s.t.toFixed(4)+' s   ·   Ship center at '+(s.side==='A'?'entrance':'exit')+'   ·   '+(100*s.iou).toFixed(2)+'% silhouette overlap';}
+e('time').max=samples.length-1;e('time').oninput=ev=>show(Number(ev.target.value));
+e('prev').onclick=()=>show(i-1);e('next').onclick=()=>show(i+1);e('center').onclick=()=>show(center);
+document.addEventListener('keydown',ev=>{if(ev.target.tagName==='INPUT')return;if(ev.key==='ArrowLeft'){ev.preventDefault();show(i-1);}
+ if(ev.key==='ArrowRight'){ev.preventDefault();show(i+1);}});show(center);
+</script></html>
