@@ -89,6 +89,7 @@ public:
 	bool ConfigureSystemPortal( EveSpaceScene* linked, double ax, double ay, double az, double bx, double by, double bz, double radius, bool spherical );
 	uint64_t GetSystemPortalRenderCount() const { return m_systemPortalRenderCount; }
 	uint64_t GetSceneRenderCount() const { return m_sceneRenderCount; }
+	double GetSceneOriginComponent( int axis ) const;
 	void ClearFixedPortalPair();
 
 	EXPOSE_TO_BLUE();

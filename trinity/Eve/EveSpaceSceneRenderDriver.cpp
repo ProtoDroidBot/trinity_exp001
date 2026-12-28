@@ -537,6 +537,16 @@ bool EveSpaceSceneRenderDriver::ConfigureSystemPortal( EveSpaceScene* linked, do
 	return true;
 }
 
+double EveSpaceSceneRenderDriver::GetSceneOriginComponent( int axis ) const
+{
+	// Use the last rendered reference point. The live Destiny clock can
+	// advance independently of the render job's simulation timestamp.
+	if( !m_scene || axis < 0 || axis > 2 )
+		return 0.0;
+	const Vector3d origin = m_scene->m_updateContext.GetOrigin();
+	return axis == 0 ? origin.x : ( axis == 1 ? origin.y : origin.z );
+}
+
 void EveSpaceSceneRenderDriver::ClearFixedPortalPair()
 {
 	m_portalRadius = 0.0;

@@ -79,6 +79,8 @@ const Be::ClassInfo* EveSpaceSceneRenderDriver::ExposeToBlue()
 			"Number of completed linked scene composites on this driver, including all six faces for a sphere." )
 		MAP_METHOD_AND_WRAP( "GetSceneRenderCount", GetSceneRenderCount,
 			"Number of completed main scene renders on this driver, excluding reflections and portal views." )
+		MAP_METHOD_AND_WRAP( "GetSceneOriginComponent", GetSceneOriginComponent,
+			"Absolute X, Y or Z origin (axis 0, 1 or 2) from the most recently rendered frame." )
 		MAP_METHOD_AND_WRAP( "ClearFixedPortalPair", ClearFixedPortalPair, "Stop rendering portals and release any linked scene." )
 
 		MAP_ATTRIBUTE(
