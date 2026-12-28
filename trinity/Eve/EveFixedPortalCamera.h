@@ -8,6 +8,24 @@
 
 namespace EveFixedPortal
 {
+struct Apertures
+{
+	Vector3d ends[2];
+	unsigned first;
+	unsigned count;
+};
+
+// Destiny supplied both absolute coordinates. A detached destination has its own
+// local frame centered at B, and only A can be entered from the current system.
+inline Apertures CameraApertures( const Vector3d& a, const Vector3d& b, const Vector3d& origin, const Vector3d& eye, bool separateSystems )
+{
+	const Vector3d entry = a - origin;
+	if( separateSystems )
+		return { { entry, Vector3d( 0, 0, 0 ) }, 0, 1 };
+	const Vector3d exit = b - origin;
+	return { { entry, exit }, LengthSq( exit - eye ) < LengthSq( entry - eye ) ? 1u : 0u, 2 };
+}
+
 // Reject a disk outside any homogeneous clip plane. A sphere test alone can
 // choose an offscreen disk over the other visible endpoint at oblique angles.
 inline bool DiskMayIntersectFrustum( const Vector3& center, float radius, const Matrix& viewProjection )

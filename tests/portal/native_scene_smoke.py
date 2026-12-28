@@ -97,11 +97,11 @@ def run(resource_root, output, expected_backend=None, dx12_info_queue=False):
         mesh.opaqueAreas.append(area)
         return mesh
 
-    def block(mesh, center, size):
+    def block(mesh, center, size, owner=scene):
         obj = trinity.EveRootTransform()
         obj.mesh, obj.translation, obj.scaling = mesh, center, size
         obj.boundingSphereRadius = .5 * math.sqrt(sum(v*v for v in size))
-        scene.objects.append(obj)
+        owner.objects.append(obj)
 
     white_mesh = cube_mesh(white)
     block(white_mesh, position, (1., 1., 1.))
@@ -234,6 +234,49 @@ def run(resource_root, output, expected_backend=None, dx12_info_queue=False):
                     blockedInteriorGridPixels=sum(max(abs(clear[4*(y*width+x)+k] - empty[4*(y*width+x)+k])
                                                        for k in range(3)) > 30 for x,y in interior))
 
+    def system_views():
+        # The same-system bridge must release control before the pilot switches scenes.
+        link.close()
+        front, back = trinity.EveSpaceScene(), trinity.EveSpaceScene()
+        driver.scene = front
+        view.SetLookAtPosition((0., 0., 10.), (0., 0., 0.), (0., 1., 0.))
+        zero = (0., 0., 0.)
+        if driver.ConfigureSystemPortal(front, *zero, *zero, 4., False):
+            raise AssertionError("the active scene cannot be its own detached preview")
+        if driver.ConfigureSystemPortal(scene, *zero, *zero, 4., False):
+            raise AssertionError("the preview must not hold a live Destiny ballpark")
+        if driver.ConfigureFixedPortalPair(*zero, *zero, 4.):
+            raise AssertionError("same-system overlap was accepted")
+        # Only the detached scene contains this marker. The coordinates passed to
+        # Trinity are absolute, while the private mesh is already relative to B.
+        block(white_mesh, (0., 0., 8.), (1.5, 1.5, 1.5), back)
+        results = {}
+        for shape, exit_center in (("disk", zero), ("sphere", (1.e15, -2.e15, 2.e14))):
+            if not driver.ConfigureSystemPortal(back, *zero, *exit_center, 4., shape == "sphere"):
+                raise AssertionError(f"{shape} rejected a detached preview")
+            capture(None)
+            before = driver.GetSystemPortalRenderCount(), driver.GetSceneRenderCount()
+            dev.Render()
+            on = read_target("native-system-" + shape)
+            after = driver.GetSystemPortalRenderCount(), driver.GetSceneRenderCount()
+            if after != (before[0] + 1, before[1] + 1) or driver.scene is not front:
+                raise AssertionError(f"{shape} render counters or primary scene changed unexpectedly")
+            if shape == "disk":
+                driver.ClearFixedPortalPair()
+            else:
+                driver.scene = trinity.EveSpaceScene()
+            dev.Render()
+            off = read_target()
+            if driver.GetSystemPortalRenderCount() != after[0] or driver.GetSceneRenderCount() != after[1] + 1:
+                raise AssertionError("linked render survived teardown or counted an extra face")
+            center = [(y * width + x) * 4 for y in range(height//2 - 8, height//2 + 8)
+                      for x in range(width//2 - 8, width//2 + 8)]
+            count = sum(min(on[i:i+3]) > 140 and max(off[i:i+3]) < 140 for i in center)
+            if count < 8:
+                raise AssertionError(f"{shape} did not isolate the destination marker")
+            results[shape] = count
+        return results
+
     def successive_renders():
         # Both calls issue a distinct Render/BeginFrame without yielding to
         # Blue. The physics tick and tick counter must stay fixed. The linked
@@ -258,7 +301,7 @@ def run(resource_root, output, expected_backend=None, dx12_info_queue=False):
             raise AssertionError("the expected platform's aperture effect was not prepared")
         runtime["preparedEffect"] = resource.path
         report = dict(runtime=runtime, targetSize=[width, height], destinationShip=position,
-                      views=reports, room=room_stats, sameTickRenders=2)
+                      views=reports, room=room_stats, sameTickRenders=2, linkedMarkerPixels=system_views())
         (output / "native-portal-report.json").write_text(json.dumps(report, indent=2))
         print(json.dumps(report), flush=True)
         for name, r in reports.items():

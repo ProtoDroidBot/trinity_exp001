@@ -36,11 +36,9 @@ const auto& SphereVertices()
 	return mesh;
 }
 
-void DrawSphere( Tr2RenderContext& context, Tr2Effect* effect, const Tr2TextureAL* const* faces )
+bool DrawSphere( Tr2RenderContext& context, Tr2Effect* effect, const Tr2TextureAL* const* faces )
 {
 	auto shader = effect->GetShaderStateInterface();
-	if( !shader || !shader->GetPassCount( 0 ) )
-		return;
 	const char* names[] = { "PortalExitColor", "PortalNX", "PortalPY", "PortalNY", "PortalPZ", "PortalNZ" };
 	for( unsigned i = 0; i < 6; ++i )
 		effect->SetParameter( BlueSharedString( names[i] ), *faces[i] );
@@ -51,16 +49,20 @@ void DrawSphere( Tr2RenderContext& context, Tr2Effect* effect, const Tr2TextureA
 	effect->ApplyMaterialDataForPass( 0, 0, context );
 	context.SetTopology( Tr2RenderContextEnum::TOP_TRIANGLES );
 	const auto& mesh = SphereVertices();
-	context.DrawPrimitiveUP( uint32_t( mesh.size() / 3 ), mesh.data(), sizeof( Vector4 ) );
+	const auto result = context.DrawPrimitiveUP( uint32_t( mesh.size() / 3 ), mesh.data(), sizeof( Vector4 ) );
 	for( auto name : names )
 		effect->SetParameter( BlueSharedString( name ), Tr2TextureAL{} );
+	return SUCCEEDED( result );
 }
 }
 
-void DrawEveFixedPortalAperture( Tr2RenderContext& context, Tr2Effect* effect, const Tr2TextureAL& destinationColor, const Vector3& entryCenter, float radius, const Tr2TextureAL* const* faces, const Matrix& mainViewProjection )
+bool DrawEveFixedPortalAperture( Tr2RenderContext& context, Tr2Effect* effect, const Tr2TextureAL& destinationColor, const Vector3& entryCenter, float radius, const Tr2TextureAL* const* faces, const Matrix& mainViewProjection )
 {
 	if( !effect || !destinationColor.IsValid() )
-		return;
+		return false;
+	auto shader = effect->GetShaderStateInterface();
+	if( !shader || !shader->GetPassCount( 0 ) )
+		return false;
 
 	// The blitter supplies a [-1,1] quad. Transform its center and two
 	// homogeneous directions separately so tilted views retain perspective.
@@ -73,11 +75,11 @@ void DrawEveFixedPortalAperture( Tr2RenderContext& context, Tr2Effect* effect, c
 	{
 		effect->SetParameter( BlueSharedString( "PortalZClip" ), Transform( Vector4( 0, 0, radius, 0 ), mainViewProjection ) );
 		effect->SetParameter( BlueSharedString( "PortalSphere" ), Vector4( entryCenter - Tr2Renderer::GetViewPosition(), radius ) );
-		DrawSphere( context, effect, faces );
-		return;
+		return DrawSphere( context, effect, faces );
 	}
 	effect->SetParameter( BlueSharedString( "PortalSphere" ), Vector4( 0, 0, 0, 0 ) );
 	effect->SetParameter( BlueSharedString( "PortalExitColor" ), destinationColor );
-	Tr2Renderer::DrawFullScreenWithShader( context, effect );
+	const bool drawn = Tr2Renderer::DrawFullScreenWithShader( context, effect );
 	effect->SetParameter( BlueSharedString( "PortalExitColor" ), Tr2TextureAL{} );
+	return drawn;
 }

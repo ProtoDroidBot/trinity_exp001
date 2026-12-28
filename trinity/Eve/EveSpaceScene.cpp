@@ -2681,7 +2681,7 @@ bool EveSpaceScene::RenderMainPass(
 	const Tr2TextureAL& opaqueColorMap,
 	Tr2GpuResourcePool& gpuResourcePool,
 	const EveSceneView::ViewInfo& view,
-	Tr2RenderContext& renderContext, const EveSceneView::Aperture* aperture )
+	Tr2RenderContext& renderContext, EveSceneView::Aperture* aperture )
 {
 	TRINITY_STATS_ZONE( __FUNCTION__ );
 
@@ -2736,7 +2736,7 @@ bool EveSpaceScene::RenderMainPass(
 		// own plane depth before transparent geometry and the opaque snapshot.
 		renderContext.SetReadOnlyDepth( false );
 		renderContext.RenderPassHint( { Tr2LoadAction::LOAD, Tr2StoreAction::STORE }, { Tr2LoadAction::LOAD, Tr2StoreAction::STORE } );
-		DrawEveFixedPortalAperture( renderContext, aperture->effect, *aperture->color, aperture->center, aperture->radius, aperture->spherical ? aperture->faces : nullptr,
+		aperture->drawn = DrawEveFixedPortalAperture( renderContext, aperture->effect, *aperture->color, aperture->center, aperture->radius, aperture->spherical ? aperture->faces : nullptr,
 			Tr2Renderer::GetViewTransform() * Tr2Renderer::GetReversedDepthProjectionTransform() );
 		renderContext.SetReadOnlyDepth( true );
 	}

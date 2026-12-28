@@ -86,6 +86,9 @@ public:
 	void SetScene( EveSpaceScene* scene );
 	bool ConfigureFixedPortalPair( double ax, double ay, double az, double bx, double by, double bz, double radius );
 	bool ConfigureSphericalPortalPair( double ax, double ay, double az, double bx, double by, double bz, double radius );
+	bool ConfigureSystemPortal( EveSpaceScene* linked, double ax, double ay, double az, double bx, double by, double bz, double radius, bool spherical );
+	uint64_t GetSystemPortalRenderCount() const { return m_systemPortalRenderCount; }
+	uint64_t GetSceneRenderCount() const { return m_sceneRenderCount; }
 	void ClearFixedPortalPair();
 
 	EXPOSE_TO_BLUE();
@@ -134,7 +137,7 @@ private:
 		EveSceneView::Camera camera;
 		EveSceneView::ViewInfo scene;
 		Features features;
-		const EveSceneView::Aperture* aperture = nullptr;
+		EveSceneView::Aperture* aperture = nullptr;
 	};
 
 	// Targets rendered by RenderView
@@ -155,14 +158,14 @@ private:
 		std::vector<RenderInfo> views;
 	};
 
-	ViewTargets RenderView( const RenderInfo& view, const Tr2TextureAL& colorTarget, const Span<TempOutput>& outputs, ViewTimers& timers, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext, const uint32_t colorTargetSlice = 0 );
+	ViewTargets RenderView( EveSpaceScene* scene, const RenderInfo& view, const Tr2TextureAL& colorTarget, const Span<TempOutput>& outputs, ViewTimers& timers, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext, const uint32_t colorTargetSlice = 0 );
 	ReflectionFaces PrepareReflectionFaces( Tr2RenderContext& renderContext );
-	void SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, std::vector<RenderInfo>& portals, Tr2RenderContext& renderContext );
+	void SetLightViews( RenderInfo* mainView, ReflectionFaces& faces, std::vector<RenderInfo>& portals, Tr2RenderContext& renderContext );
 	std::optional<RenderInfo> PreparePortal( const EveSceneView::Camera& camera, EveSceneView::Aperture& aperture );
 	void RenderReflectionFaces( const ReflectionFaces& faces, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext );
 	void SetupUpscaling( const TextureSize2D& displaySize );
 	void PropagateSettings();
-	void ApplyCamera( const EveSceneView::Camera& camera ) const;
+	static void ApplyCamera( EveSpaceScene* scene, const EveSceneView::Camera& camera );
 	void UpdateSceneFrame( const EveSceneView::Camera& mainCamera, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext );
 	void SetCameraToRenderer( Tr2RenderContext& renderContext ) const;
 	TextureSize2D GetRenderSize( const TextureSize2D& displaySize ) const;
@@ -208,6 +211,10 @@ private:
 	Vector3d m_portalEnds[2];
 	double m_portalRadius = 0.0;
 	bool m_sphericalPortal = false;
+	// Exclusive to cross-system captures. Never replace the live scene while rendering a linked view.
+	EveSpaceScenePtr m_linkedPortalScene;
+	uint64_t m_systemPortalRenderCount = 0;
+	uint64_t m_sceneRenderCount = 0;
 
 	PITr2SceneVector m_toolsScenes;
 

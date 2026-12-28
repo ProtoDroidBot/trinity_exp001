@@ -260,6 +260,16 @@ int main( int argc, char** argv )
 try
 {
 	require( argc == 4, "Usage: portal_readback <native crossing.txt> <FixedPortal.fxh> <capture directory>" );
+	const Vector3d origin( 1.e15, -2.e15, 3.e14 ), localEye( 0, 0, 10 );
+	const Vector3d absoluteA = origin + Vector3d( 1, -2, 0 );
+	for( const auto& absoluteB : { absoluteA, Vector3d( -1.e15, 2.e15, 0 ) } )
+	{
+		const auto linked = EveFixedPortal::CameraApertures( absoluteA, absoluteB, origin, localEye, true );
+		require( linked.first == 0 && linked.count == 1, "A remote exit was eligible as a local entrance" );
+		require( LengthSq( linked.ends[0] - Vector3d( 1, -2, 0 ) ) == 0 && LengthSq( linked.ends[1] ) == 0, "Mixed system origins" );
+	}
+	const auto local = EveFixedPortal::CameraApertures( absoluteA, origin + localEye, origin, localEye, false );
+	require( local.first == 1 && local.count == 2 && LengthSq( local.ends[1] - localEye ) == 0, "Local pair lost its nearer endpoint" );
 	std::ifstream f( argv[1] );
 	Vector3 a, b, control, ship;
 	float r = 0;

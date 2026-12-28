@@ -8,6 +8,14 @@ The [DirectX 12 implementation guide](fixed-portal-dx12.md) traces the capture a
 
 These are render-target captures from the native Blue space-scene job. The grid and white cube are at the exit. The cube marks the ship's post-crossing position. The green column stands in front of the entrance and hides part of the grid.
 
+## Cross-system previews
+
+`driver.ConfigureSystemPortal(linked, ax, ay, az, bx, by, bz, radius, spherical)` accepts a private `EveSpaceScene` with no ballpark. The main scene owns the entrance and renders normally. Place preview objects in the linked scene relative to the exit, subtracting B exactly once in double precision. The two absolute centers may coincide because they belong to different solar systems.
+
+Render the detached background and opaque objects before gathering lights for the active scene. A disk uses one view. A sphere requires six complete views. The driver increments `GetSystemPortalRenderCount()` once after the composite and main frame succeed. Compare its value with the value recorded before configuring a new pair. The main view also advances `GetSceneRenderCount()` independently, so the pilot camera can wait for a live frame when reverting from the detached preview.
+
+Changing the driver scene, clearing the pair or configuring a local pair releases the linked scene. Both counters remain cumulative for the lifetime of the driver. The [native scene test](../tests/portal/native_scene_smoke.py) checks the detached marker, equal and distant coordinates, both shapes, and teardown.
+
 ## Spherical portals
 
 For the [3767371 server commands](../../3767371custom3_portals/docs/FRONTIER_PORTALS.md), use `/portal arm sphere 250` for a 250 m radius, or `/portal test sphere 250` to start a flight. Disks remain the default. For a standalone render job, call `driver.ConfigureSphericalPortalPair(ax, ay, az, bx, by, bz, radius)` with two absolute centers separated by more than twice the common radius. `ClearFixedPortalPair()` clears either shape. The [park bridge](../python/fixed_portal_bridge.py) selects the matching method for parks with a spherical pair.

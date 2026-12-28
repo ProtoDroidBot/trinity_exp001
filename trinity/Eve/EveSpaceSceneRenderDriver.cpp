@@ -363,10 +363,10 @@ EveSpaceSceneRenderDriver::Features EveSpaceSceneRenderDriver::Features::Reflect
 //   Set the camera's view transform to the renderer and the camera to the scene, which
 //   also applies its projection to the renderer.
 // --------------------------------------------------------------------------------------
-void EveSpaceSceneRenderDriver::ApplyCamera( const EveSceneView::Camera& camera ) const
+void EveSpaceSceneRenderDriver::ApplyCamera( EveSpaceScene* scene, const EveSceneView::Camera& camera )
 {
 	Tr2Renderer::SetViewTransform( camera.view );
-	m_scene->SetCamera( camera );
+	scene->SetCamera( camera );
 }
 
 // --------------------------------------------------------------------------------------
@@ -376,7 +376,7 @@ void EveSpaceSceneRenderDriver::ApplyCamera( const EveSceneView::Camera& camera 
 // --------------------------------------------------------------------------------------
 void EveSpaceSceneRenderDriver::UpdateSceneFrame( const EveSceneView::Camera& mainCamera, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext )
 {
-	ApplyCamera( mainCamera );
+	ApplyCamera( m_scene, mainCamera );
 	{
 		TimeSection updateSection( m_timers.update, "Update", rootTimer, renderContext );
 		m_scene->Update( realTime, simTime );
@@ -507,6 +507,7 @@ bool EveSpaceSceneRenderDriver::ConfigureFixedPortalPair( double ax, double ay, 
 	m_portalEnds[1] = Vector3d( bx, by, bz );
 	m_portalRadius = radius;
 	m_sphericalPortal = false;
+	m_linkedPortalScene = nullptr;
 	return true;
 }
 
@@ -519,10 +520,28 @@ bool EveSpaceSceneRenderDriver::ConfigureSphericalPortalPair( double ax, double 
 	return true;
 }
 
+bool EveSpaceSceneRenderDriver::ConfigureSystemPortal( EveSpaceScene* linked, double ax, double ay, double az, double bx, double by, double bz, double radius, bool spherical )
+{
+	// Separate systems can have identical portal coordinates. The preview is
+	// detached from Destiny and its objects are already relative to B.
+	if( !m_scene || !linked || m_scene == linked || linked->m_ballpark ||
+	    !std::isfinite( ax ) || !std::isfinite( ay ) || !std::isfinite( az ) ||
+	    !std::isfinite( bx ) || !std::isfinite( by ) || !std::isfinite( bz ) ||
+	    !( float( radius ) > 0.f ) || !std::isfinite( float( radius ) ) )
+		return false;
+	m_portalEnds[0] = Vector3d( ax, ay, az );
+	m_portalEnds[1] = Vector3d( bx, by, bz );
+	m_portalRadius = radius;
+	m_sphericalPortal = spherical;
+	m_linkedPortalScene = linked;
+	return true;
+}
+
 void EveSpaceSceneRenderDriver::ClearFixedPortalPair()
 {
 	m_portalRadius = 0.0;
 	m_portalEffect = nullptr;
+	m_linkedPortalScene = nullptr;
 }
 
 std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::PreparePortal( const EveSceneView::Camera& camera, EveSceneView::Aperture& aperture )
@@ -531,8 +550,12 @@ std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::
 	if( m_portalRadius <= 0.0 || !m_mainPassRenderingEnabled || !m_scene->m_display || m_settings.visualizeMethod != EveSpaceScene::VM_NONE ||
 	    m_upscalingContext || ( pp && pp->GetTaaIfAvailable() ) || camera.renderSize.width == 0 || camera.renderSize.height == 0 )
 		return {};
+	if( m_linkedPortalScene && ( m_linkedPortalScene->m_ballpark || !m_linkedPortalScene->m_display ) )
+		return {};
 	const Vector3d origin = m_scene->m_updateContext.GetOrigin();
-	const Vector3d ends[2] = { m_portalEnds[0] - origin, m_portalEnds[1] - origin };
+	const Vector3d eye( Inverse( camera.view ).GetTranslation() );
+	const auto openings = EveFixedPortal::CameraApertures( m_portalEnds[0], m_portalEnds[1], origin, eye, m_linkedPortalScene != nullptr );
+	const auto& ends = openings.ends;
 	// The scene's GPU transformations are floats even though Destiny positions
 	// are doubles. Skip pairs whose openings cannot be resolved at this origin.
 	for( const auto& end : ends )
@@ -544,12 +567,11 @@ std::optional<EveSpaceSceneRenderDriver::RenderInfo> EveSpaceSceneRenderDriver::
 				return {};
 		}
 	}
-	const Vector3d eye( Inverse( camera.view ).GetTranslation() );
 	const Matrix viewProjection = camera.view * camera.projection;
 	// Spend the one-hop capture budget on the nearest eligible opening.
-	const unsigned first = LengthSq( ends[0] - eye ) <= LengthSq( ends[1] - eye ) ? 0 : 1;
-	for( unsigned i : { first, 1u - first } )
+	for( unsigned index = 0; index < openings.count; ++index )
 	{
+		const unsigned i = openings.first ^ index;
 		const Vector3 center( float( ends[i].x ), float( ends[i].y ), float( ends[i].z ) );
 		const float radius = float( m_portalRadius );
 		if( !std::isfinite( center.x ) || !std::isfinite( center.y ) || !std::isfinite( center.z ) )
@@ -609,7 +631,7 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 		}
 
 		const TextureSize2D displaySize = destinations.size > 0 ? TextureSize2D( destinations.data->GetDesc() ) : TextureSize2D();
-		ApplyCamera( GetMainCamera( GetRenderSize( displaySize ), IdentityMatrix(), 0.0f ) );
+		ApplyCamera( m_scene, GetMainCamera( GetRenderSize( displaySize ), IdentityMatrix(), 0.0f ) );
 		m_scene->Update( realTime, simTime );
 		UpdateGpuParticleSystem( renderContext );
 		return;
@@ -661,6 +683,7 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 	};
 	auto colorTarget = m_gpuResourcePool.GetTempTexture( "customBackBuffer", renderSize, m_internalPixelFormat, Tr2GpuUsage::RENDER_TARGET | Tr2GpuUsage::SHADER_RESOURCE );
 
+	bool linkedDrawn = false;
 	ViewTargets targets;
 	{
 		auto prevVisualizeMethod = m_scene->m_visualizeMethod;
@@ -687,26 +710,9 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 				}
 			}
 		}
-		ReflectionFaces reflectionFaces;
-		{
-			TimeSection beginFrameSection( m_timers.beginFrame, "BeginFrame", rootTimer, renderContext );
-			m_scene->BeginFrame( renderContext );
-
-			reflectionFaces = PrepareReflectionFaces( renderContext );
-
-			// the lights are gathered once, for all views
-			SetLightViews( mainView, reflectionFaces, portals, renderContext );
-			m_scene->GatherDynamicLights( renderContext );
-		}
-		{
-			TimeSection reflectionsSection( m_timers.reflections, "RenderReflections", rootTimer, renderContext );
-			// set the frame reflection timer as the root timer so we get correct timer paths
-			RenderReflectionFaces( reflectionFaces, realTime, simTime, m_timers.reflections, renderContext );
-		}
 		// The pooled target is returned after the aperture draw in this invocation.
 		Tr2GpuResourcePool::Texture colors[6];
-		if( !portals.empty() )
-		{
+		auto capture = [&]( EveSpaceScene* scene ) {
 			TimeSection section( m_timers.portalView.total, "FixedPortalView", rootTimer, renderContext );
 			for( size_t face = 0; face < portals.size(); ++face )
 			{
@@ -714,8 +720,10 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 				color = m_gpuResourcePool.GetTempTexture( "fixedPortalColor", portals[face].camera.renderSize, m_internalPixelFormat, Tr2GpuUsage::RENDER_TARGET | Tr2GpuUsage::SHADER_RESOURCE );
 				if( !color.IsValid() )
 					break;
-				RenderView( portals[face], color, {}, m_timers.portalView, realTime, simTime, m_timers.portalView.total, renderContext );
+				const auto captured = RenderView( scene, portals[face], color, {}, m_timers.portalView, realTime, simTime, m_timers.portalView.total, renderContext );
 				renderContext.m_esm.SetRenderTarget( 0, {} );
+				if( !captured.depth.IsValid() )
+					break;
 				aperture.faces[face] = &color.Get();
 				if( face + 1 == portals.size() )
 				{
@@ -723,11 +731,43 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 					mainView.aperture = &aperture;
 				}
 			}
+		};
+		ReflectionFaces reflectionFaces;
+		if( m_linkedPortalScene && !portals.empty() )
+		{
+			// The light manager is global. Finish the linked scene before installing
+			// any primary light views; SetViews can invalidate the earlier pointers.
+			ApplyCamera( m_linkedPortalScene, portals.front().camera );
+			m_linkedPortalScene->Update( realTime, simTime );
+			m_linkedPortalScene->BeginFrame( renderContext );
+			SetLightViews( nullptr, reflectionFaces, portals, renderContext );
+			m_linkedPortalScene->GatherDynamicLights( renderContext );
+			capture( m_linkedPortalScene );
+			portals.clear();
+			BeginRenderPass( renderContext, { { colorTarget, 0 } }, {} );
+			ApplyCamera( m_scene, mainView.camera );
+			GlobalStore().RegisterVariable( "SSAOMap", GetEmptySSAO( m_gpuResourcePool ) );
+			GlobalStore().RegisterVariable( "DepthMap", Tr2TextureAL{} );
 		}
 		{
-			TimeSection totalSection( m_timers.mainView.total, "MainView", rootTimer, renderContext );
-			targets = RenderView( mainView, colorTarget, outputs, m_timers.mainView, realTime, simTime, m_timers.mainView.total, renderContext );
+			TimeSection beginFrameSection( m_timers.beginFrame, "BeginFrame", rootTimer, renderContext );
+			m_scene->BeginFrame( renderContext );
+
+			reflectionFaces = PrepareReflectionFaces( renderContext );
+			SetLightViews( &mainView, reflectionFaces, portals, renderContext );
+			m_scene->GatherDynamicLights( renderContext );
 		}
+		{
+			TimeSection reflectionsSection( m_timers.reflections, "RenderReflections", rootTimer, renderContext );
+			RenderReflectionFaces( reflectionFaces, realTime, simTime, m_timers.reflections, renderContext );
+		}
+		if( !portals.empty() )
+			capture( m_scene );
+		{
+			TimeSection totalSection( m_timers.mainView.total, "MainView", rootTimer, renderContext );
+			targets = RenderView( m_scene, mainView, colorTarget, outputs, m_timers.mainView, realTime, simTime, m_timers.mainView.total, renderContext );
+		}
+		linkedDrawn = m_linkedPortalScene && aperture.drawn;
 	}
 
 	// store the last view and projection matrices for the next frame, so the scene can use them for temporal effects
@@ -764,6 +804,12 @@ void EveSpaceSceneRenderDriver::Execute( const Span<const Tr2TextureAL>& destina
 	if( m_settings.showFPS )
 	{
 		m_fpsRenderer->Execute( realTime, simTime, renderContext );
+	}
+	if( m_scene->m_display && m_mainPassRenderingEnabled && targets.depth.IsValid() )
+	{
+		++m_sceneRenderCount;
+		if( linkedDrawn )
+			++m_systemPortalRenderCount;
 	}
 }
 
@@ -818,13 +864,13 @@ float EveSpaceSceneRenderDriver::GetMipLodBias() const
 //   Render the scene from one view (the main view or a reflection probe face) into
 //   colorTarget. Returns the targets the view rendered, for post processing.
 // --------------------------------------------------------------------------------------
-EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( const RenderInfo& view, const Tr2TextureAL& colorTarget, const Span<TempOutput>& outputs, ViewTimers& timers, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext, const uint32_t colorTargetSlice )
+EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( EveSpaceScene* scene, const RenderInfo& view, const Tr2TextureAL& colorTarget, const Span<TempOutput>& outputs, ViewTimers& timers, Be::Time realTime, Be::Time simTime, const Tr2ProfileTimer& rootTimer, Tr2RenderContext& renderContext, const uint32_t colorTargetSlice )
 {
 	const TextureSize2D& renderSize = view.camera.renderSize;
 
 	ViewTargets targets;
 	const Tr2TextureAL& backBuffer = colorTarget;
-	ApplyCamera( view.camera );
+	ApplyCamera( scene, view.camera );
 
 	// every view with lights binds its own light buffers, so it can't read another view's lights
 	if( view.scene.lightView )
@@ -845,10 +891,12 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 		m_background->Execute( { &backBuffer, 1 }, {}, realTime, simTime, rootTimer, renderContext );
 
 		// the background node can set its own camera
-		ApplyCamera( view.camera );
+		ApplyCamera( scene, view.camera );
 	}
 
 	targets.depth = m_gpuResourcePool.GetTempTexture( "depthBuffer", renderSize, ImageIO::PIXEL_FORMAT_D32_FLOAT, Tr2GpuUsage::DEPTH_STENCIL | Tr2GpuUsage::SHADER_RESOURCE );
+	if( view.scene.portalOpaqueOnly && !targets.depth.IsValid() )
+		return targets;
 	const Tr2TextureAL& depthBuffer = targets.depth;
 
 	BeginRenderPass( renderContext, { { backBuffer, colorTargetSlice } }, depthBuffer );
@@ -856,7 +904,7 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 
 	{
 		TimeSection beginViewSection( timers.beginView, "BeginView", rootTimer, renderContext );
-		m_scene->BeginView( view.scene, renderContext );
+		scene->BeginView( view.scene, renderContext );
 	}
 
 	GlobalStore().RegisterVariable( "DepthMap", targets.depth );
@@ -872,9 +920,9 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 	{
 		TimeSection backgroundSection( timers.background, "BackgroundPass", rootTimer, renderContext );
 		if( view.scene.portalOpaqueOnly )
-			m_scene->RenderPortalSky( view.camera.projection, *view.camera.clippedProjection, renderContext );
+			scene->RenderPortalSky( view.camera.projection, *view.camera.clippedProjection, renderContext );
 		else
-			hasBackgroundDistortionBatches = m_scene->RenderBackgroundPass( depthBuffer, distortionMap, velocityMap, view.scene, renderContext );
+			hasBackgroundDistortionBatches = scene->RenderBackgroundPass( depthBuffer, distortionMap, velocityMap, view.scene, renderContext );
 	}
 	if( view.scene.distortion && hasBackgroundDistortionBatches )
 	{
@@ -890,19 +938,19 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 	targets.customStencil = GetCustomStencilMapIfNeeded( renderSize, outputs, view.features );
 	{
 		TimeSection depthPassSection( timers.depthPass, "DepthPass", rootTimer, renderContext );
-		m_scene->RenderDepthPass( depthBuffer, normalMap, targets.customStencil, view.scene, renderContext, m_depthPassTechnique );
+		scene->RenderDepthPass( depthBuffer, normalMap, targets.customStencil, view.scene, renderContext, m_depthPassTechnique );
 	}
 	GlobalStore().RegisterVariable( "SpaceSceneNormalMap", normalMap );
 	GlobalStore().RegisterVariable( "SpaceSceneCustomStencil", targets.customStencil );
 	ON_BLOCK_EXIT( [&] { GlobalStore().RegisterVariable( "SpaceSceneCustomStencil", Tr2TextureAL{} ); } );
 
 	EveSpaceScene::ShadowResources shadowResources;
-	if( m_scene->m_display && m_mainPassRenderingEnabled )
+	if( scene->m_display && m_mainPassRenderingEnabled )
 	{
 		if( !view.scene.portalOpaqueOnly )
 		{
 			TimeSection shadowsSection( timers.shadows, "Shadows", rootTimer, renderContext );
-			shadowResources = m_scene->RenderShadows( depthBuffer, normalMap, m_gpuResourcePool, view.scene, renderContext );
+			shadowResources = scene->RenderShadows( depthBuffer, normalMap, m_gpuResourcePool, view.scene, renderContext );
 		}
 		TimeSection ssaoSection( timers.ssao, "SSAO", rootTimer, renderContext );
 		auto ssao = view.features.ssao ? RenderSSAO( depthBuffer, normalMap, renderContext ) : GetEmptySSAO( m_gpuResourcePool );
@@ -927,7 +975,7 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 		distortionMap = GetDistortionMapIfNeeded( renderSize, view.scene.distortion );
 		{
 			TimeSection mainPassSection( timers.mainPass, "MainPass", rootTimer, renderContext );
-			hasDistortionBatches = m_scene->RenderMainPass( backBuffer, depthBuffer, distortionMap, velocityMap, targets.opaqueColor, m_gpuResourcePool, view.scene, renderContext, view.aperture );
+			hasDistortionBatches = scene->RenderMainPass( backBuffer, depthBuffer, distortionMap, velocityMap, targets.opaqueColor, m_gpuResourcePool, view.scene, renderContext, view.aperture );
 		}
 		RegisterWithVariableStore( {}, m_gpuResourcePool );
 
@@ -964,14 +1012,14 @@ EveSpaceSceneRenderDriver::ViewTargets EveSpaceSceneRenderDriver::RenderView( co
 	if( view.scene.temporal )
 	{
 		renderContext.SetReadOnlyDepth( true );
-		m_scene->RunLensflareOcclusionQueries( depthBuffer, renderContext );
+		scene->RunLensflareOcclusionQueries( depthBuffer, renderContext );
 		renderContext.SetReadOnlyDepth( false );
 	}
 	{
 		TimeSection endViewSection( timers.endView, "EndView", rootTimer, renderContext );
-		m_scene->EndView( view.scene, renderContext );
+		scene->EndView( view.scene, renderContext );
 	}
-	m_scene->PopulateAndApplyPerFrameData( renderContext );
+	scene->PopulateAndApplyPerFrameData( renderContext );
 
 	GlobalStore().RegisterVariable( "EveSpaceSceneOpaqueMap", Tr2TextureAL{} );
 
@@ -1009,10 +1057,10 @@ EveSpaceSceneRenderDriver::ReflectionFaces EveSpaceSceneRenderDriver::PrepareRef
 
 // --------------------------------------------------------------------------------------
 // Description:
-//   Give the main view and every reflection face a view in the light manager. Without a
-//   light manager the views keep no lightView, so they render without dynamic lights.
+//   Gather one scene's light views. A detached preview has only portal views,
+//   while the primary scene can include reflections and local portal views.
 // --------------------------------------------------------------------------------------
-void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionFaces& faces, std::vector<RenderInfo>& portals, Tr2RenderContext& renderContext )
+void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo* mainView, ReflectionFaces& faces, std::vector<RenderInfo>& portals, Tr2RenderContext& renderContext )
 {
 	auto lightManager = Tr2LightManager::GetInstance();
 	if( !lightManager )
@@ -1020,8 +1068,9 @@ void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionF
 		return;
 	}
 
-	// the main view must be first
-	std::vector<TriFrustum> frustums = { mainView.camera.frustum };
+	std::vector<TriFrustum> frustums;
+	if( mainView )
+		frustums.push_back( mainView->camera.frustum );
 	for( const RenderInfo& faceView : faces.views )
 	{
 		frustums.push_back( faceView.camera.frustum );
@@ -1032,7 +1081,8 @@ void EveSpaceSceneRenderDriver::SetLightViews( RenderInfo& mainView, ReflectionF
 	// the light manager returns the views in the order of frustums
 	const std::vector<Tr2LightManager::View*> lightViews = lightManager->SetViews( frustums, renderContext );
 	auto lightView = lightViews.begin();
-	mainView.scene.lightView = *lightView++;
+	if( mainView )
+		mainView->scene.lightView = *lightView++;
 	for( RenderInfo& faceView : faces.views )
 	{
 		faceView.scene.lightView = *lightView++;
@@ -1064,7 +1114,7 @@ void EveSpaceSceneRenderDriver::RenderReflectionFaces( const ReflectionFaces& fa
 		GPU_REGION( renderContext, regionName.c_str() );
 		TimeSection totalSection( timers.total, regionName.c_str(), rootTimer, renderContext );
 		// render straight into the probe's face
-		RenderView( faceView, faceTarget, {}, timers, realTime, simTime, timers.total, renderContext, face );
+		RenderView( m_scene, faceView, faceTarget, {}, timers, realTime, simTime, timers.total, renderContext, face );
 		++face;
 	}
 

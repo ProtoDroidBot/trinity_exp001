@@ -73,7 +73,13 @@ const Be::ClassInfo* EveSpaceSceneRenderDriver::ExposeToBlue()
 			"Set two fixed +Z circular apertures in absolute ballpark coordinates (ax, ay, az, bx, by, bz, radius). Returns True on success." )
 		MAP_METHOD_AND_WRAP( "ConfigureSphericalPortalPair", ConfigureSphericalPortalPair,
 			"Set two disjoint spherical apertures (ax, ay, az, bx, by, bz, radius) in absolute ballpark coordinates." )
-		MAP_METHOD_AND_WRAP( "ClearFixedPortalPair", ClearFixedPortalPair, "Stop rendering the fixed portal pair." )
+		MAP_METHOD_AND_WRAP( "ConfigureSystemPortal", ConfigureSystemPortal,
+			"Link a detached scene centered on the exit (scene, ax, ay, az, bx, by, bz, radius, spherical). Only the entrance is visible in the active system." )
+		MAP_METHOD_AND_WRAP( "GetSystemPortalRenderCount", GetSystemPortalRenderCount,
+			"Number of completed linked scene composites on this driver, including all six faces for a sphere." )
+		MAP_METHOD_AND_WRAP( "GetSceneRenderCount", GetSceneRenderCount,
+			"Number of completed main scene renders on this driver, excluding reflections and portal views." )
+		MAP_METHOD_AND_WRAP( "ClearFixedPortalPair", ClearFixedPortalPair, "Stop rendering portals and release any linked scene." )
 
 		MAP_ATTRIBUTE(
 			"name",

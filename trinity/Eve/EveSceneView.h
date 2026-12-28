@@ -77,5 +77,6 @@ struct Aperture
 	const Tr2TextureAL* faces[6] = {};
 	Vector3 exitCenter;
 	bool spherical = false;
+	bool drawn = false;
 };
 }
