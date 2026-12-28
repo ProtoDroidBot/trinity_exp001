@@ -61,12 +61,13 @@ float4 LiveExit(float3 d)
     }
     int2 size = int2(width, height);
     int3 pixel = int3(clamp(int2((0.5 + 0.5 * uv) * size), 0, size - 1), 0);
+    // Keep the six returns in one exhaustive chain for FXC's SM5 flow analysis.
     if (face == 0) return PortalExitColor.Load(pixel);
-    if (face == 1) return PortalNX.Load(pixel);
-    if (face == 2) return PortalPY.Load(pixel);
-    if (face == 3) return PortalNY.Load(pixel);
-    if (face == 4) return PortalPZ.Load(pixel);
-    return PortalNZ.Load(pixel);
+    else if (face == 1) return PortalNX.Load(pixel);
+    else if (face == 2) return PortalPY.Load(pixel);
+    else if (face == 3) return PortalNY.Load(pixel);
+    else if (face == 4) return PortalPZ.Load(pixel);
+    else return PortalNZ.Load(pixel);
 }
 
 FixedPortalPixel AperturePS(ApertureVertex v)
