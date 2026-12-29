@@ -1521,6 +1521,24 @@ void EveTurretSet::UpdateTurretTransforms( const Matrix* turretTransformMatrix )
 		// this validates this turret
 		turret.valid = true;
 	}
+	// The E6C8 tracker reads rotation before it asks for the muzzle ray.
+	// Match the firing bone selection even while tracking an idle target.
+	unsigned int mount = m_activeTurret;
+	if( mount == INVALID_TURRET_INDEX && !m_singleTurrets.empty() && m_target && m_target->GetTargetable() )
+	{
+		int locator = -1;
+		GetClosestTurretAndLocator( mount, locator );
+	}
+	if( mount >= m_singleTurrets.size() )
+	{
+		mount = 0;
+	}
+	if( !m_singleTurrets.empty() )
+	{
+		Matrix locator = IdentityMatrix();
+		TriMatrixRemoveScaling( &locator, &m_singleTurrets[mount].worldMatrix );
+		m_mountRotation = Normalize( RotationQuaternion( locator ) );
+	}
 }
 
 // --------------------------------------------------------------------------------

@@ -117,10 +117,14 @@ void EveTurretAiming::CalcTransformForPitchBone( const Vector3* target, float mi
 	}
 
 	Vector3 relTarget = *target - bone_position;
+	if( !( Length( relTarget ) > 1.e-6f ) )
+	{
+		return;
+	}
 	Vector3 dirNrm = Normalize( relTarget );
-	float radians = asinf( dirNrm.y );
+	float radians = asinf( TriClamp( dirNrm.y, -1.f, 1.f ) );
 
-	if( localTransform )
+	if( localTransform && Length( bone_position ) > 1.e-6f )
 	{
 		Vector3 bone_direction = Normalize( bone_position );
 		float d = Dot( bone_direction, *target );

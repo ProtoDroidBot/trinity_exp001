@@ -346,6 +346,8 @@ private:
 		mutable Tr2ConstantBufferAL rtPerObjectData;
 	};
 	std::vector<SingleTurretData> m_singleTurrets;
+	// World orientation of the mount before yaw and barrel pitch.
+	Quaternion m_mountRotation = Quaternion( 0.f, 0.f, 0.f, 1.f );
 	std::vector<GrannyBoneBindingBounds> m_boneBounds;
 	bool m_useDynamicBounds;
 

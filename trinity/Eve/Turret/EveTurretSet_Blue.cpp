@@ -76,6 +76,7 @@ const Be::ClassInfo* EveTurretSet::ExposeToBlue()
 		MAP_ATTRIBUTE( "swarmID", m_swarmID, "id of the swarmer using this turret set(fighters) used for deriving turret transforms", Be::READWRITE )
 
 		MAP_PROPERTY( "targetObject", GetTargetObject, SetTargetObject, "object this set of turrets will track" )
+		MAP_ATTRIBUTE( "rotation", m_mountRotation, "World orientation used for the turret pitch limits", Be::READ )
 		MAP_ATTRIBUTE( "target", m_target, "Info on the target", Be::READ )
 
 		MAP_ATTRIBUTE( "turretEffect", m_turretEffect, "The effect to use to draw the turret pair", Be::READWRITE | Be::PERSIST )
